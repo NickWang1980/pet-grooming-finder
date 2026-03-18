@@ -55,7 +55,7 @@
       "name": "Facebook Page Scraper",
       "description": "Using Playwright, search Facebook for a business name, find their page, scrape latest 3 posts. Returns post text, image URL, date, likes/comments count. Handle cases where page doesn't exist.",
       "priority": 8,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-009",

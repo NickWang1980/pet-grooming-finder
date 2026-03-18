@@ -1,13 +1,19 @@
 import express from 'express';
 import { z } from 'zod';
 import { googleReviewsScraper } from '../scraper/google-reviews-scraper.js';
-import { GoogleReview, ApiResponse } from '@pet-grooming-finder/shared';
+import { facebookScraper } from '../scraper/facebook-scraper.js';
+import { GoogleReview, FacebookPost, ApiResponse } from '@pet-grooming-finder/shared';
 
 const router = express.Router();
 
 // Validation schema for placeId
 const placeIdSchema = z.object({
   placeId: z.string().min(1, 'Place ID is required'),
+});
+
+// Validation schema for business name
+const businessNameSchema = z.object({
+  businessName: z.string().min(1, 'Business name is required'),
 });
 
 // Query parameters schema for reviews
@@ -66,6 +72,52 @@ router.get('/:placeId/reviews', async (req, res) => {
     const response: ApiResponse<null> = {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to fetch reviews',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * POST /api/business/facebook-posts
+ * Get Facebook posts for a business by business name
+ */
+router.post('/facebook-posts', async (req, res) => {
+  try {
+    // Validate request body
+    const bodyValidation = businessNameSchema.safeParse(req.body);
+    if (!bodyValidation.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        error: `Invalid request body: ${bodyValidation.error.errors.map(e => e.message).join(', ')}`,
+        timestamp: new Date(),
+      };
+      return res.status(400).json(response);
+    }
+
+    const { businessName } = bodyValidation.data;
+
+    console.log(`🔍 Fetching Facebook posts for business: ${businessName}`);
+
+    // Scrape Facebook posts using Playwright
+    const posts = await facebookScraper.scrapeFacebookPosts({ businessName });
+
+    const response: ApiResponse<FacebookPost[]> = {
+      success: true,
+      data: posts,
+      timestamp: new Date(),
+    };
+
+    console.log(`✅ Retrieved ${posts.length} Facebook posts for ${businessName}`);
+    res.json(response);
+
+  } catch (error) {
+    console.error('Facebook posts fetch error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch Facebook posts',
       timestamp: new Date(),
     };
 

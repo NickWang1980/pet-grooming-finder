@@ -23,6 +23,7 @@ class BrowserManager {
     }
 
     console.log('🔧 Initializing browser...');
+    console.log(`⚙️ Browser config: timeout=${this.config.timeout}ms, maxConcurrency=${this.config.maxConcurrency}, retryAttempts=${this.config.retryAttempts}`);
     
     this.browser = await chromium.launch({
       headless: this.config.headless,
@@ -36,7 +37,8 @@ class BrowserManager {
         '--disable-gpu',
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding'
+        '--disable-renderer-backgrounding',
+        '--disable-blink-features=AutomationControlled'
       ]
     });
 
@@ -44,7 +46,10 @@ class BrowserManager {
       userAgent: this.config.userAgent,
       viewport: { width: 1920, height: 1080 },
       ignoreHTTPSErrors: true,
-      permissions: ['geolocation']
+      permissions: ['geolocation'],
+      extraHTTPHeaders: {
+        'Accept-Language': 'en-US,en;q=0.9'
+      }
     });
 
     console.log('✅ Browser initialized');
@@ -59,17 +64,58 @@ class BrowserManager {
 
     const page = await this.context.newPage();
     
-    // Set timeout
+    // Set timeout - this should be consistent with rate limiter timeout
     page.setDefaultTimeout(this.config.timeout);
     page.setDefaultNavigationTimeout(this.config.timeout);
 
-    // Block unnecessary resources for faster loading
+    // Add stealth behavior to avoid detection
+    await page.addInitScript(() => {
+      // Remove webdriver property
+      delete (window as any).webdriver;
+      
+      // Override the plugins property to use a custom getter
+      Object.defineProperty(navigator, 'plugins', {
+        get() {
+          return [1, 2, 3, 4, 5];
+        },
+      });
+
+      // Override the languages property to use a custom getter
+      Object.defineProperty(navigator, 'languages', {
+        get() {
+          return ['en-US', 'en'];
+        },
+      });
+    });
+
+    // Block unnecessary resources for faster loading and reduced detection
     await page.route('**/*', (route) => {
       const resourceType = route.request().resourceType();
+      const url = route.request().url();
+      
+      // Block known tracking and analytics
+      if (url.includes('google-analytics') || 
+          url.includes('googletagmanager') ||
+          url.includes('facebook.com/tr') ||
+          url.includes('doubleclick')) {
+        route.abort();
+        return;
+      }
+      
+      // Block media for faster loading
       if (['font', 'media', 'websocket'].includes(resourceType)) {
         route.abort();
       } else {
         route.continue();
+      }
+    });
+
+    // Add random delays to mouse movements
+    page.mouse.move = new Proxy(page.mouse.move, {
+      apply: async (target, thisArg, argArray) => {
+        // Add small random delay before mouse movements
+        await new Promise(resolve => setTimeout(resolve, Math.random() * 100));
+        return target.apply(thisArg, argArray);
       }
     });
 
@@ -116,20 +162,72 @@ class BrowserManager {
   getConfig(): ScraperConfig {
     return this.config;
   }
+
+  /**
+   * Update configuration (useful for testing different timeout values)
+   */
+  updateConfig(newConfig: Partial<ScraperConfig>): void {
+    this.config = { ...this.config, ...newConfig };
+    console.log(`🔄 Browser manager config updated: ${JSON.stringify(this.config)}`);
+  }
+
+  /**
+   * Create a page with specific timeout
+   */
+  async createPageWithTimeout(timeoutMs: number): Promise<Page> {
+    const page = await this.createPage();
+    page.setDefaultTimeout(timeoutMs);
+    page.setDefaultNavigationTimeout(timeoutMs);
+    return page;
+  }
+
+  /**
+   * Get browser memory usage (useful for monitoring)
+   */
+  async getMemoryUsage(): Promise<{ used: number; total: number } | null> {
+    if (!this.browser) return null;
+    
+    try {
+      const contexts = this.browser.contexts();
+      let totalPages = 0;
+      
+      for (const context of contexts) {
+        totalPages += context.pages().length;
+      }
+      
+      return {
+        used: totalPages,
+        total: this.config.maxConcurrency
+      };
+    } catch (error) {
+      console.warn('Could not get browser memory usage:', error);
+      return null;
+    }
+  }
 }
 
 // Singleton instance
 export const browserManager = new BrowserManager();
 
-// Graceful shutdown
-process.on('SIGINT', async () => {
-  console.log('🛑 Shutting down browser...');
+// Graceful shutdown handlers
+const shutdownHandler = async (signal: string) => {
+  console.log(`🛑 Received ${signal}, shutting down browser...`);
   await browserManager.close();
   process.exit(0);
+};
+
+process.on('SIGINT', () => shutdownHandler('SIGINT'));
+process.on('SIGTERM', () => shutdownHandler('SIGTERM'));
+
+// Handle uncaught errors
+process.on('uncaughtException', async (error) => {
+  console.error('🚨 Uncaught exception:', error);
+  await browserManager.close();
+  process.exit(1);
 });
 
-process.on('SIGTERM', async () => {
-  console.log('🛑 Shutting down browser...');
+process.on('unhandledRejection', async (reason, promise) => {
+  console.error('🚨 Unhandled rejection at:', promise, 'reason:', reason);
   await browserManager.close();
-  process.exit(0);
+  process.exit(1);
 });

@@ -90,7 +90,7 @@
       "name": "Rate Limiting and Retry",
       "description": "Add rate limiting to scrapers (max 3 concurrent scrapes). Add retry logic with exponential backoff (3 attempts). Timeout per scrape: 30 seconds.",
       "priority": 13,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-014",

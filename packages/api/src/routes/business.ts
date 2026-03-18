@@ -309,6 +309,7 @@ router.post('/media-mentions', async (req, res) => {
  * GET /api/business/:placeId
  * Get full business details with aggregated social media data
  * Supports caching with postcode and bypass options
+ * NOW WITH RATE LIMITING AND RETRY LOGIC!
  */
 router.get('/:placeId', async (req, res) => {
   try {
@@ -337,6 +338,10 @@ router.get('/:placeId', async (req, res) => {
 
     console.log(`🔍 Fetching full business details for place ID: ${placeId}${postcode ? ` in ${postcode}` : ''}${bypassCache ? ' (bypassing cache)' : ''}`);
 
+    // Get rate limiter status for logging
+    const rateLimiterStatus = scrapingAggregator.getRateLimiterStatus();
+    console.log(`📊 Rate limiter status before scraping: ${JSON.stringify(rateLimiterStatus)}`);
+
     // Get basic business info from Google Places
     const placeDetails = await googlePlacesService.getPlaceDetails(placeId);
 
@@ -353,7 +358,7 @@ router.get('/:placeId', async (req, res) => {
       }
     }
 
-    // Run all scrapers in parallel via the aggregator
+    // Run all scrapers in parallel via the aggregator with RATE LIMITING
     const aggregatedResult = await scrapingAggregator.scrapeAllSources({
       business: {
         name: businessName,
@@ -363,6 +368,10 @@ router.get('/:placeId', async (req, res) => {
       postcode: effectivePostcode,
       bypassCache,
     });
+
+    // Get final rate limiter status
+    const finalRateLimiterStatus = scrapingAggregator.getRateLimiterStatus();
+    console.log(`📊 Rate limiter status after scraping: ${JSON.stringify(finalRateLimiterStatus)}`);
 
     // Convert to BusinessDetail format
     const businessDetail = scrapingAggregator.toBusinessDetail(
@@ -376,14 +385,19 @@ router.get('/:placeId', async (req, res) => {
       timestamp: new Date(),
     };
 
-    // Add cache status to response headers
+    // Add cache status and rate limiting info to response headers
     if (aggregatedResult.fromCache) {
       res.set('X-Cache-Status', 'HIT');
     } else {
       res.set('X-Cache-Status', 'MISS');
     }
+    
+    // Add rate limiting info to headers
+    res.set('X-Rate-Limit-Max', rateLimiterStatus.maxConcurrent.toString());
+    res.set('X-Rate-Limit-Used', finalRateLimiterStatus.inUse.toString());
+    res.set('X-Rate-Limit-Available', finalRateLimiterStatus.available.toString());
 
-    console.log(`✅ Retrieved full details for ${businessName}${aggregatedResult.fromCache ? ' (from cache)' : ' (fresh scraping)'}`);
+    console.log(`✅ Retrieved full details for ${businessName}${aggregatedResult.fromCache ? ' (from cache)' : ' (fresh scraping with rate limiting)'}`);
     res.json(response);
 
   } catch (error) {
@@ -392,6 +406,121 @@ router.get('/:placeId', async (req, res) => {
     const response: ApiResponse<null> = {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to fetch business details',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * GET /api/business/rate-limiter/status
+ * Get current rate limiter status for monitoring
+ */
+router.get('/rate-limiter/status', (req, res) => {
+  try {
+    const status = scrapingAggregator.getRateLimiterStatus();
+    const config = scrapingAggregator.getRateLimiterConfig();
+    
+    const response: ApiResponse<any> = {
+      success: true,
+      data: {
+        status,
+        config,
+        timestamp: new Date()
+      },
+      timestamp: new Date(),
+    };
+
+    res.json(response);
+  } catch (error) {
+    console.error('Rate limiter status error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to get rate limiter status',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * POST /api/business/rate-limiter/config
+ * Update rate limiter configuration
+ */
+router.post('/rate-limiter/config', async (req, res) => {
+  try {
+    const configSchema = z.object({
+      maxConcurrent: z.number().min(1).max(10).optional(),
+      timeoutMs: z.number().min(1000).max(60000).optional(),
+      retryAttempts: z.number().min(1).max(5).optional(),
+      baseDelayMs: z.number().min(100).max(5000).optional(),
+    });
+
+    const validation = configSchema.safeParse(req.body);
+    if (!validation.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        error: `Invalid configuration: ${validation.error.errors.map(e => e.message).join(', ')}`,
+        timestamp: new Date(),
+      };
+      return res.status(400).json(response);
+    }
+
+    const oldConfig = scrapingAggregator.getRateLimiterConfig();
+    scrapingAggregator.updateRateLimiterConfig(validation.data);
+    const newConfig = scrapingAggregator.getRateLimiterConfig();
+    
+    const response: ApiResponse<any> = {
+      success: true,
+      data: {
+        message: 'Rate limiter configuration updated',
+        oldConfig,
+        newConfig,
+        changes: validation.data
+      },
+      timestamp: new Date(),
+    };
+
+    console.log(`🔄 Rate limiter config updated: ${JSON.stringify(validation.data)}`);
+    res.json(response);
+  } catch (error) {
+    console.error('Rate limiter config update error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to update rate limiter configuration',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * POST /api/business/rate-limiter/clear
+ * Clear rate limiter (cancel all pending operations)
+ */
+router.post('/rate-limiter/clear', (req, res) => {
+  try {
+    scrapingAggregator.clearRateLimiter();
+    
+    const response: ApiResponse<{ message: string }> = {
+      success: true,
+      data: { message: 'Rate limiter cleared successfully (all pending operations cancelled)' },
+      timestamp: new Date(),
+    };
+
+    console.log('🧹 Rate limiter cleared');
+    res.json(response);
+  } catch (error) {
+    console.error('Rate limiter clear error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to clear rate limiter',
       timestamp: new Date(),
     };
 

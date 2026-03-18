@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -r \"api_key\\\\|API_KEY\\\\|secret\\\\|SECRET\\\\|token.*=.*['''']\" /d/workspace/__LRA_projects/pet-grooming-finder/packages --include=*.ts --include=*.tsx --include=*.js)",
+      "Bash(git log:*)"
+    ]
+  }
+}

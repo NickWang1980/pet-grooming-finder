@@ -104,6 +104,11 @@ class BrowserManager {
     }
   }
 
+  // Alias for close() for compatibility with tests
+  async cleanup(): Promise<void> {
+    await this.close();
+  }
+
   isInitialized(): boolean {
     return this.browser !== null && this.context !== null;
   }

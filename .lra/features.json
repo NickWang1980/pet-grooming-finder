@@ -62,14 +62,14 @@
       "name": "Instagram Scraper",
       "description": "Using Playwright, search Instagram for business name, find profile, scrape latest 3 posts. Returns image URL, caption, date, likes count. Handle private/missing profiles.",
       "priority": 9,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-010",
       "name": "Online Media Scraper",
       "description": "Using Playwright, search Google for 'business name pet grooming reviews' and scrape top 5 results from online media (Yelp, TrustPilot, local directories). Returns source, title, URL, snippet, date.",
       "priority": 10,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-011",

@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { googleReviewsScraper } from '../scraper/google-reviews-scraper.js';
 import { facebookScraper } from '../scraper/facebook-scraper.js';
 import { instagramScraper } from '../scraper/instagram-scraper.js';
-import { GoogleReview, FacebookPost, InstagramPost, ApiResponse } from '@pet-grooming-finder/shared';
+import { mediaScraper } from '../scraper/media-scraper.js';
+import { GoogleReview, FacebookPost, InstagramPost, MediaMention, ApiResponse } from '@pet-grooming-finder/shared';
 
 const router = express.Router();
 
@@ -15,6 +16,12 @@ const placeIdSchema = z.object({
 // Validation schema for business name
 const businessNameSchema = z.object({
   businessName: z.string().min(1, 'Business name is required'),
+});
+
+// Validation schema for media scraping
+const mediaScrapingSchema = z.object({
+  businessName: z.string().min(1, 'Business name is required'),
+  location: z.string().optional(),
 });
 
 // Query parameters schema for reviews
@@ -165,6 +172,55 @@ router.post('/instagram-posts', async (req, res) => {
     const response: ApiResponse<null> = {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to fetch Instagram posts',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * POST /api/business/media-mentions
+ * Get online media mentions for a business by business name
+ */
+router.post('/media-mentions', async (req, res) => {
+  try {
+    // Validate request body
+    const bodyValidation = mediaScrapingSchema.safeParse(req.body);
+    if (!bodyValidation.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        error: `Invalid request body: ${bodyValidation.error.errors.map(e => e.message).join(', ')}`,
+        timestamp: new Date(),
+      };
+      return res.status(400).json(response);
+    }
+
+    const { businessName, location } = bodyValidation.data;
+
+    console.log(`🔍 Fetching media mentions for business: ${businessName}${location ? ` in ${location}` : ''}`);
+
+    // Scrape media mentions using Playwright
+    const mentions = await mediaScraper.scrapeMediaMentions({ 
+      businessName, 
+      location 
+    });
+
+    const response: ApiResponse<MediaMention[]> = {
+      success: true,
+      data: mentions,
+      timestamp: new Date(),
+    };
+
+    console.log(`✅ Retrieved ${mentions.length} media mentions for ${businessName}`);
+    res.json(response);
+
+  } catch (error) {
+    console.error('Media mentions fetch error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch media mentions',
       timestamp: new Date(),
     };
 

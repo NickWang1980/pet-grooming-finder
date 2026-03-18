@@ -15,8 +15,7 @@
     "build:api": "npm run build --workspace=packages/api",
     "build:web": "npm run build --workspace=packages/web",
     "test": "npm run test --workspace=packages/api && npm run test --workspace=packages/web",
-    "clean": "rm -rf node_modules packages/*/node_modules packages/*/dist",
-    "postinstall": "npm install --workspace=packages/api && npm install --workspace=packages/web"
+    "clean": "rm -rf node_modules packages/*/node_modules packages/*/dist"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

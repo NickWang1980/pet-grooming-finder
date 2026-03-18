@@ -2,7 +2,8 @@ import express from 'express';
 import { z } from 'zod';
 import { googleReviewsScraper } from '../scraper/google-reviews-scraper.js';
 import { facebookScraper } from '../scraper/facebook-scraper.js';
-import { GoogleReview, FacebookPost, ApiResponse } from '@pet-grooming-finder/shared';
+import { instagramScraper } from '../scraper/instagram-scraper.js';
+import { GoogleReview, FacebookPost, InstagramPost, ApiResponse } from '@pet-grooming-finder/shared';
 
 const router = express.Router();
 
@@ -118,6 +119,52 @@ router.post('/facebook-posts', async (req, res) => {
     const response: ApiResponse<null> = {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to fetch Facebook posts',
+      timestamp: new Date(),
+    };
+
+    res.status(500).json(response);
+  }
+});
+
+/**
+ * POST /api/business/instagram-posts
+ * Get Instagram posts for a business by business name
+ */
+router.post('/instagram-posts', async (req, res) => {
+  try {
+    // Validate request body
+    const bodyValidation = businessNameSchema.safeParse(req.body);
+    if (!bodyValidation.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        error: `Invalid request body: ${bodyValidation.error.errors.map(e => e.message).join(', ')}`,
+        timestamp: new Date(),
+      };
+      return res.status(400).json(response);
+    }
+
+    const { businessName } = bodyValidation.data;
+
+    console.log(`🔍 Fetching Instagram posts for business: ${businessName}`);
+
+    // Scrape Instagram posts using Playwright
+    const posts = await instagramScraper.scrapeInstagramPosts({ businessName });
+
+    const response: ApiResponse<InstagramPost[]> = {
+      success: true,
+      data: posts,
+      timestamp: new Date(),
+    };
+
+    console.log(`✅ Retrieved ${posts.length} Instagram posts for ${businessName}`);
+    res.json(response);
+
+  } catch (error) {
+    console.error('Instagram posts fetch error:', error);
+    
+    const response: ApiResponse<null> = {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch Instagram posts',
       timestamp: new Date(),
     };
 

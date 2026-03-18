@@ -4,7 +4,9 @@ import { googleReviewsScraper } from '../scraper/google-reviews-scraper.js';
 import { facebookScraper } from '../scraper/facebook-scraper.js';
 import { instagramScraper } from '../scraper/instagram-scraper.js';
 import { mediaScraper } from '../scraper/media-scraper.js';
-import { GoogleReview, FacebookPost, InstagramPost, MediaMention, ApiResponse } from '@pet-grooming-finder/shared';
+import { scrapingAggregator } from '../scraper/aggregator.js';
+import { googlePlacesService } from '../services/google-places.js';
+import { GoogleReview, FacebookPost, InstagramPost, MediaMention, BusinessDetail, ApiResponse } from '@pet-grooming-finder/shared';
 
 const router = express.Router();
 
@@ -230,7 +232,7 @@ router.post('/media-mentions', async (req, res) => {
 
 /**
  * GET /api/business/:placeId
- * Get business details by placeId (placeholder for future implementation)
+ * Get full business details with aggregated social media data
  */
 router.get('/:placeId', async (req, res) => {
   try {
@@ -246,21 +248,44 @@ router.get('/:placeId', async (req, res) => {
 
     const { placeId } = paramValidation.data;
 
-    // TODO: Implement business detail fetching
-    const response: ApiResponse<null> = {
-      success: false,
-      error: 'Business detail endpoint not yet implemented',
+    console.log(`🔍 Fetching full business details for place ID: ${placeId}`);
+
+    // Get basic business info from Google Places
+    const placeDetails = await googlePlacesService.getPlaceDetails(placeId);
+
+    const businessName = placeDetails?.name || 'Unknown Business';
+    const businessAddress = placeDetails?.address || '';
+
+    // Run all scrapers in parallel via the aggregator
+    const aggregatedResult = await scrapingAggregator.scrapeAllSources({
+      business: {
+        name: businessName,
+        address: businessAddress,
+        placeId,
+      },
+    });
+
+    // Convert to BusinessDetail format
+    const businessDetail = scrapingAggregator.toBusinessDetail(
+      aggregatedResult,
+      placeDetails || undefined
+    );
+
+    const response: ApiResponse<BusinessDetail> = {
+      success: true,
+      data: businessDetail,
       timestamp: new Date(),
     };
 
-    res.status(501).json(response);
+    console.log(`✅ Retrieved full details for ${businessName}`);
+    res.json(response);
 
   } catch (error) {
     console.error('Business detail fetch error:', error);
-    
+
     const response: ApiResponse<null> = {
       success: false,
-      error: 'Internal server error',
+      error: error instanceof Error ? error.message : 'Failed to fetch business details',
       timestamp: new Date(),
     };
 

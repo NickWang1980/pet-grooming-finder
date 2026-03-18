@@ -1,9 +1,39 @@
 import React from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Business, SearchResult } from '@pet-grooming-finder/shared'
 
 const ResultsPage: React.FC = () => {
   const location = useLocation()
-  const { postcode } = location.state || {}
+  const navigate = useNavigate()
+  const { postcode, searchResult } = (location.state || {}) as {
+    postcode?: string
+    searchResult?: SearchResult
+  }
+
+  if (!searchResult || !postcode) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 text-center">
+        <h1 className="text-2xl font-bold text-gray-900 mb-4">No Search Results</h1>
+        <p className="text-gray-600 mb-6">Please perform a search first.</p>
+        <button onClick={() => navigate('/')} className="btn-facebook">
+          Go to Search
+        </button>
+      </div>
+    )
+  }
+
+  const businesses = searchResult.businesses || []
+
+  const renderStars = (rating: number | undefined) => {
+    if (!rating) return null
+    const full = Math.floor(rating)
+    const half = rating - full >= 0.5
+    return (
+      <span className="text-yellow-400 text-sm">
+        {'★'.repeat(full)}{half ? '½' : ''}{'☆'.repeat(5 - full - (half ? 1 : 0))}
+      </span>
+    )
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -12,7 +42,7 @@ const ResultsPage: React.FC = () => {
           Pet Groomers Near {postcode}
         </h1>
         <p className="text-gray-600">
-          Found 12 pet grooming businesses in your area
+          Found {searchResult.totalResults} pet grooming business{searchResult.totalResults !== 1 ? 'es' : ''} in your area
         </p>
       </div>
 
@@ -26,7 +56,7 @@ const ResultsPage: React.FC = () => {
             Map View
           </button>
         </div>
-        
+
         <div className="flex items-center space-x-4">
           <span className="text-sm text-gray-600">Sort by:</span>
           <select className="input-facebook text-sm py-2">
@@ -37,56 +67,76 @@ const ResultsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Results Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Placeholder cards */}
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="card p-6">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h3 className="font-semibold text-gray-900 mb-1">
-                  Paws & Claws Grooming {i + 1}
-                </h3>
-                <p className="text-sm text-gray-600">
-                  123 Main Street, London SW1A 1AA
-                </p>
-              </div>
-              <div className="text-right">
-                <div className="flex items-center">
-                  <span className="text-yellow-400 text-sm">★★★★★</span>
-                  <span className="text-sm text-gray-600 ml-1">4.8</span>
+      {businesses.length === 0 ? (
+        <div className="text-center py-12">
+          <p className="text-gray-500 text-lg">No pet grooming businesses found in this area.</p>
+          <button onClick={() => navigate('/')} className="btn-facebook mt-4">
+            Try Another Search
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {businesses.map((business: Business) => (
+            <div key={business.id} className="card p-6">
+              <div className="flex items-start justify-between mb-4">
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-semibold text-gray-900 mb-1 truncate">
+                    {business.name}
+                  </h3>
+                  <p className="text-sm text-gray-600 truncate">
+                    {business.address}
+                  </p>
                 </div>
-                <p className="text-xs text-gray-500">125 reviews</p>
+                <div className="text-right ml-3 flex-shrink-0">
+                  {business.rating != null && (
+                    <>
+                      <div className="flex items-center">
+                        {renderStars(business.rating)}
+                        <span className="text-sm text-gray-600 ml-1">{business.rating.toFixed(1)}</span>
+                      </div>
+                      {business.totalReviews != null && (
+                        <p className="text-xs text-gray-500">{business.totalReviews} reviews</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {business.photoUrl && (
+                <div className="mb-4">
+                  <img
+                    src={business.photoUrl}
+                    alt={business.name}
+                    className="w-full h-32 object-cover rounded-facebook"
+                  />
+                </div>
+              )}
+              {!business.photoUrl && (
+                <div className="w-full h-32 bg-gray-200 rounded-facebook mb-4 flex items-center justify-center">
+                  <span className="text-gray-400 text-sm">No photo available</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2 text-xs text-gray-500">
+                  {business.phone && <span>{business.phone}</span>}
+                  {business.isOpen != null && (
+                    <span className={business.isOpen ? 'text-green-600' : 'text-red-600'}>
+                      {business.isOpen ? 'Open' : 'Closed'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => navigate(`/business/${business.placeId || business.id}`)}
+                  className="btn-facebook text-sm py-2 px-4"
+                >
+                  View Details
+                </button>
               </div>
             </div>
-
-            <div className="mb-4">
-              <div className="w-full h-32 bg-gray-200 rounded-facebook mb-3"></div>
-              <p className="text-sm text-gray-600">
-                Latest: "Great service! My dog looks amazing..."
-              </p>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2 text-xs text-gray-500">
-                <span>📍 0.3 miles</span>
-                <span>•</span>
-                <span>📱 3 social posts</span>
-              </div>
-              <button className="btn-facebook text-sm py-2 px-4">
-                View Details
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Load More */}
-      <div className="text-center mt-12">
-        <button className="btn-secondary">
-          Load More Results
-        </button>
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

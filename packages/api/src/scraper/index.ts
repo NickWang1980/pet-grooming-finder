@@ -4,3 +4,9 @@ export { GoogleReviewsScraper, googleReviewsScraper } from './google-reviews-scr
 export { FacebookScraper, facebookScraper } from './facebook-scraper.js';
 export { InstagramScraper, instagramScraper } from './instagram-scraper.js';
 export { MediaScraper, mediaScraper } from './media-scraper.js';
+export { 
+  ScrapingAggregator, 
+  scrapingAggregator,
+  type AggregatorParams,
+  type AggregatedResult
+} from './aggregator.js';

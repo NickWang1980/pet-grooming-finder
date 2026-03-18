@@ -76,7 +76,7 @@
       "name": "Scraping Aggregator Service",
       "description": "Create packages/api/src/scraper/aggregator.ts that takes a business (name, address) and runs all scrapers (Google reviews, Facebook, Instagram, media) in parallel. Returns combined result object.",
       "priority": 11,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-012",
@@ -104,7 +104,7 @@
       "name": "Search API Endpoint",
       "description": "POST /api/search { postcode, radius? } returns full results: list of businesses with basic info. GET /api/business/:id returns detailed info with all scraped social media posts and reviews.",
       "priority": 15,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-016",
@@ -125,14 +125,14 @@
       "name": "Business Detail API",
       "description": "GET /api/business/:id returns full business detail including all social media posts, reviews, media mentions, with timestamps for when data was last scraped.",
       "priority": 18,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-019",
       "name": "Search Page UI",
       "description": "React page with large search input for postcode/address, search button, and clear branding. Facebook blue header. Clean, modern design.",
       "priority": 19,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-020",
@@ -146,7 +146,7 @@
       "name": "List View - Business Cards",
       "description": "Display search results as cards in a scrollable list. Each card shows: business name, address, Google rating (stars), thumbnail of latest social post, number of online mentions.",
       "priority": 21,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-022",
@@ -167,35 +167,35 @@
       "name": "Business Detail Page",
       "description": "Click a business card to open detail page/modal. Shows all scraped data organized in tabs or sections: Overview, Google Reviews, Facebook, Instagram, Online Media.",
       "priority": 24,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-025",
       "name": "Google Reviews Display",
       "description": "In business detail, show Google Maps reviews: star rating, reviewer name, review text, date. Sort by most recent. Show overall rating prominently.",
       "priority": 25,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-026",
       "name": "Facebook Posts Display",
       "description": "In business detail, show latest Facebook posts as cards: post text, image (if any), date, likes/comments count. Link to original post.",
       "priority": 26,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-027",
       "name": "Instagram Posts Display",
       "description": "In business detail, show latest Instagram posts: image grid, caption on hover/click, date, likes count. Instagram-style layout.",
       "priority": 27,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-028",
       "name": "Online Media Mentions Display",
       "description": "In business detail, show top 5 online media mentions: source icon, title, snippet, date, link to full article. Ordered by recency.",
       "priority": 28,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-029",

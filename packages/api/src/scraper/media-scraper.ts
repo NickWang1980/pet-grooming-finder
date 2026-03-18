@@ -335,8 +335,8 @@ export class MediaScraper {
           throw new Error('Access blocked by Google');
         }
       }
-    } catch (error) {
-      if (error.message === 'Access blocked by Google') {
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message === 'Access blocked by Google') {
         throw error;
       }
       // Other errors are warnings, continue

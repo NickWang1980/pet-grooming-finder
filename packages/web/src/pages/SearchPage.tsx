@@ -1,10 +1,14 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MagnifyingGlassIcon, MapPinIcon } from '@heroicons/react/24/outline'
+import axios from 'axios'
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001'
 
 const SearchPage: React.FC = () => {
   const [postcode, setPostcode] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -12,12 +16,20 @@ const SearchPage: React.FC = () => {
     if (!postcode.trim()) return
 
     setIsLoading(true)
-    
-    // TODO: Implement actual search logic
-    setTimeout(() => {
+    setError(null)
+
+    try {
+      const response = await axios.post(`${API_URL}/api/search`, { postcode: postcode.trim() })
+      if (response.data.success && response.data.data) {
+        navigate('/results', { state: { postcode, searchResult: response.data.data } })
+      } else {
+        setError(response.data.error || 'No results found')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Search failed. Please try again.')
+    } finally {
       setIsLoading(false)
-      navigate('/results', { state: { postcode } })
-    }, 2000)
+    }
   }
 
   return (
@@ -86,6 +98,12 @@ const SearchPage: React.FC = () => {
               )}
             </button>
           </form>
+
+          {error && (
+            <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-facebook text-red-700 text-sm">
+              {error}
+            </div>
+          )}
 
           {/* Features */}
           <div className="mt-8 pt-8 border-t border-gray-200">

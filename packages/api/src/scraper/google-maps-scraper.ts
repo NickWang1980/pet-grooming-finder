@@ -1,5 +1,5 @@
 import { Page } from 'playwright';
-import { browserManager } from './browser';
+import { browserManager } from './browser.js';
 import { Business } from '@pet-grooming-finder/shared';
 
 export interface GoogleMapsScrapingParams {

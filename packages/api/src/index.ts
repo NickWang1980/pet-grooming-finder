@@ -5,7 +5,8 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 
 // Routes
-import searchRoutes from './routes/search';
+import searchRoutes from './routes/search.js';
+import businessRoutes from './routes/business.js';
 
 // Load environment variables
 dotenv.config();
@@ -44,7 +45,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// API routes
+// API routes logging middleware
 app.use('/api', (req, res, next) => {
   console.log(`${req.method} ${req.path}`, req.body || req.query);
   next();
@@ -53,22 +54,8 @@ app.use('/api', (req, res, next) => {
 // Search routes
 app.use('/api/search', searchRoutes);
 
-// Business detail routes (placeholder)
-app.get('/api/business/:id', (req, res) => {
-  res.json({
-    success: false,
-    error: 'Business detail endpoint not yet implemented',
-    timestamp: new Date()
-  });
-});
-
-app.get('/api/business/:id/reviews', (req, res) => {
-  res.json({
-    success: false,
-    error: 'Reviews endpoint not yet implemented',
-    timestamp: new Date()
-  });
-});
+// Business routes
+app.use('/api/business', businessRoutes);
 
 // Error handling middleware
 app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {

@@ -1,6 +1,6 @@
 import { Client } from '@googlemaps/google-maps-services-js';
 import { Business } from '@pet-grooming-finder/shared';
-import { googleMapsScraper } from '../scraper/google-maps-scraper';
+import { googleMapsScraper } from '../scraper/google-maps-scraper.js';
 
 export interface PlacesSearchParams {
   query?: string;

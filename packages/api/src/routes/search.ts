@@ -1,6 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
-import { googlePlacesService } from '../services/google-places';
+import { googlePlacesService } from '../services/google-places.js';
 import { SearchResult, ApiResponse } from '@pet-grooming-finder/shared';
 
 const router = express.Router();

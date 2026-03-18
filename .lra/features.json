@@ -41,14 +41,14 @@
       "name": "Google Maps Places Search API",
       "description": "Backend endpoint POST /api/search accepts { query, postcode }. Uses Google Places API (or Playwright scraping of Google Maps) to find pet grooming businesses near the postcode. Returns list of businesses with name, address, rating, lat/lng, place_id.",
       "priority": 6,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-007",
       "name": "Google Maps Review Scraper",
       "description": "Using Playwright, scrape Google Maps reviews for a business. GET /api/business/:placeId/reviews returns latest 5 reviews with author, text, rating, timestamp.",
       "priority": 7,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-008",

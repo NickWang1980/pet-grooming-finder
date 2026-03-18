@@ -4,6 +4,9 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 
+// Routes
+import searchRoutes from './routes/search';
+
 // Load environment variables
 dotenv.config();
 
@@ -47,15 +50,10 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Placeholder routes (to be implemented)
-app.post('/api/search', (req, res) => {
-  res.json({
-    success: false,
-    error: 'Search endpoint not yet implemented',
-    timestamp: new Date()
-  });
-});
+// Search routes
+app.use('/api/search', searchRoutes);
 
+// Business detail routes (placeholder)
 app.get('/api/business/:id', (req, res) => {
   res.json({
     success: false,

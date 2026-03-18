@@ -11,6 +11,7 @@ import { googleReviewsScraper } from './google-reviews-scraper.js';
 import { facebookScraper } from './facebook-scraper.js';
 import { instagramScraper } from './instagram-scraper.js';
 import { mediaScraper } from './media-scraper.js';
+import { scrapingCache } from '../services/cache.js';
 
 export interface AggregatorParams {
   business: {
@@ -20,6 +21,8 @@ export interface AggregatorParams {
   };
   maxReviews?: number;
   location?: string;
+  postcode?: string; // For cache key generation
+  bypassCache?: boolean; // Force fresh scraping
 }
 
 export interface AggregatedResult {
@@ -47,15 +50,36 @@ export interface AggregatedResult {
     totalDuration: number;
   };
   timestamp: Date;
+  fromCache?: boolean; // Indicates if result was served from cache
 }
 
 export class ScrapingAggregator {
   /**
    * Run all scrapers in parallel for a given business
+   * Uses cache if available and not bypassed
    */
   async scrapeAllSources(params: AggregatorParams): Promise<AggregatedResult> {
     console.log(`🚀 Starting aggregated scraping for: ${params.business.name}`);
     const startTime = Date.now();
+    
+    // Check cache first (if postcode is provided and cache is not bypassed)
+    if (params.postcode && !params.bypassCache) {
+      const cachedResult = scrapingCache.getCachedBusinessResult<AggregatedResult>(
+        params.business.name,
+        params.postcode
+      );
+
+      if (cachedResult) {
+        console.log(`🎯 Serving cached result for ${params.business.name} in ${params.postcode}`);
+        return {
+          ...cachedResult,
+          fromCache: true
+        };
+      }
+    }
+
+    // No cache hit, proceed with fresh scraping
+    console.log(`⚡ No cache hit, performing fresh scraping for ${params.business.name}`);
     
     // Initialize result structure
     const result: AggregatedResult = {
@@ -78,7 +102,8 @@ export class ScrapingAggregator {
         failedScrapes: 0,
         totalDuration: 0
       },
-      timestamp: new Date()
+      timestamp: new Date(),
+      fromCache: false
     };
 
     // Create scraping promises to run in parallel
@@ -178,6 +203,21 @@ export class ScrapingAggregator {
     console.log(`✅ Aggregated scraping completed in ${result.summary.totalDuration}ms`);
     console.log(`📊 Results: ${result.summary.totalReviews} reviews, ${result.summary.totalPosts} posts, ${result.summary.totalMentions} mentions`);
     console.log(`📈 Success rate: ${result.summary.successfulScrapes}/${result.summary.successfulScrapes + result.summary.failedScrapes} scrapers`);
+
+    // Cache the result if postcode is provided
+    if (params.postcode) {
+      try {
+        scrapingCache.cacheBusinessResult(
+          params.business.name,
+          params.postcode,
+          result,
+          3600 // 1 hour TTL
+        );
+        console.log(`💾 Cached result for ${params.business.name} in ${params.postcode}`);
+      } catch (error) {
+        console.warn('⚠️ Failed to cache result:', error);
+      }
+    }
 
     return result;
   }
@@ -364,14 +404,15 @@ export class ScrapingAggregator {
   /**
    * Quick scrape with minimal data - useful for testing or lightweight operations
    */
-  async quickScrape(businessName: string, placeId?: string): Promise<AggregatedResult> {
+  async quickScrape(businessName: string, placeId?: string, postcode?: string): Promise<AggregatedResult> {
     return this.scrapeAllSources({
       business: {
         name: businessName,
         address: 'Address not provided',
         placeId
       },
-      maxReviews: 3 // Reduced for quick scrape
+      maxReviews: 3, // Reduced for quick scrape
+      postcode
     });
   }
 
@@ -435,6 +476,30 @@ export class ScrapingAggregator {
     });
 
     return result;
+  }
+
+  /**
+   * Check if business data is cached
+   */
+  isCached(businessName: string, postcode: string): boolean {
+    return scrapingCache.hasValidBusinessCache(businessName, postcode);
+  }
+
+  /**
+   * Clear cache for a specific business
+   */
+  clearBusinessCache(businessName: string, postcode: string): boolean {
+    return scrapingCache.deleteBusinessCache(businessName, postcode);
+  }
+
+  /**
+   * Force fresh scraping by bypassing cache
+   */
+  async forceFreshScrape(params: AggregatorParams): Promise<AggregatedResult> {
+    return this.scrapeAllSources({
+      ...params,
+      bypassCache: true
+    });
   }
 }
 

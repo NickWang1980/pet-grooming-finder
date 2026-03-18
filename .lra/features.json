@@ -83,7 +83,7 @@
       "name": "In-Memory Cache",
       "description": "Cache scraping results in memory with 1-hour TTL. Key by business name+postcode. Avoid re-scraping the same business within the TTL.",
       "priority": 12,
-      "passes": false
+      "passes": true
     },
     {
       "id": "feat-013",

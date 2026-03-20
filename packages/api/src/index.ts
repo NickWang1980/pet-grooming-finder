@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
+import { logger } from './utils/logger.js';
 
 // Routes
 import searchRoutes from './routes/search.js';
@@ -17,8 +18,8 @@ const PORT = process.env.PORT || 3001;
 // Security middleware
 app.use(helmet());
 app.use(cors({
-  origin: process.env.NODE_ENV === 'production' 
-    ? ['https://your-domain.com'] 
+  origin: process.env.NODE_ENV === 'production'
+    ? (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',')
     : ['http://localhost:5173'],
   credentials: true
 }));
@@ -47,7 +48,7 @@ app.get('/api/health', (req, res) => {
 
 // API routes logging middleware
 app.use('/api', (req, res, next) => {
-  console.log(`${req.method} ${req.path}`, req.body || req.query);
+  logger.debug(`${req.method} ${req.path}`, req.body || req.query);
   next();
 });
 
@@ -59,7 +60,7 @@ app.use('/api/business', businessRoutes);
 
 // Error handling middleware
 app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error('Unhandled error:', err);
+  logger.error('Unhandled error:', err);
   res.status(500).json({
     success: false,
     error: 'Internal server error',
@@ -77,6 +78,6 @@ app.use('*', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`🚀 API server running on http://localhost:${PORT}`);
-  console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
+  logger.info(`API server running on http://localhost:${PORT}`);
+  logger.info(`Health check: http://localhost:${PORT}/api/health`);
 });

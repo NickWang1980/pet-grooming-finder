@@ -6,8 +6,9 @@ import { instagramScraper } from '../scraper/instagram-scraper.js';
 import { mediaScraper } from '../scraper/media-scraper.js';
 import { scrapingAggregator } from '../scraper/aggregator.js';
 import { googlePlacesService } from '../services/google-places.js';
-import { scrapingCache, cacheManager } from '../services/cache.js';
+import { scrapingCache, cacheManager, CACHE_TTL_SECONDS } from '../services/cache.js';
 import { GoogleReview, FacebookPost, InstagramPost, MediaMention, BusinessDetail, ApiResponse } from '@pet-grooming-finder/shared';
+import { logger } from '../utils/logger.js';
 
 const router = express.Router();
 
@@ -71,7 +72,7 @@ router.get('/:placeId/reviews', async (req, res) => {
     const { placeId } = paramValidation.data;
     const { limit } = queryValidation.data;
 
-    console.log(`🔍 Fetching reviews for business with place ID: ${placeId} (limit: ${limit})`);
+    logger.debug(`Fetching reviews for place ID: ${placeId} (limit: ${limit})`);
 
     // Scrape reviews using Playwright
     const reviews = await googleReviewsScraper.scrapeReviews(placeId, limit);
@@ -82,11 +83,11 @@ router.get('/:placeId/reviews', async (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log(`✅ Retrieved ${reviews.length} reviews for place ${placeId}`);
+    logger.info(`Retrieved ${reviews.length} reviews for place ${placeId}`);
     res.json(response);
 
   } catch (error) {
-    console.error('Reviews fetch error:', error);
+    logger.error('Reviews fetch error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -117,7 +118,7 @@ router.post('/facebook-posts', async (req, res) => {
 
     const { businessName, postcode } = bodyValidation.data;
 
-    console.log(`🔍 Fetching Facebook posts for business: ${businessName}${postcode ? ` in ${postcode}` : ''}`);
+    logger.debug(`Fetching Facebook posts for: ${businessName}`);
 
     // Check cache first if postcode is provided
     if (postcode) {
@@ -125,7 +126,7 @@ router.post('/facebook-posts', async (req, res) => {
       const cachedPosts = scrapingCache.get<FacebookPost[]>(`fb_${cacheKey}`);
       
       if (cachedPosts) {
-        console.log(`🎯 Serving cached Facebook posts for ${businessName}`);
+        logger.debug(`Serving cached Facebook posts for ${businessName}`);
         const response: ApiResponse<FacebookPost[]> = {
           success: true,
           data: cachedPosts,
@@ -141,7 +142,7 @@ router.post('/facebook-posts', async (req, res) => {
     // Cache the result if postcode is provided
     if (postcode) {
       const cacheKey = scrapingCache.generateKey(businessName, postcode);
-      scrapingCache.set(`fb_${cacheKey}`, posts, 3600); // 1 hour TTL
+      scrapingCache.set(`fb_${cacheKey}`, posts, CACHE_TTL_SECONDS);
     }
 
     const response: ApiResponse<FacebookPost[]> = {
@@ -150,11 +151,11 @@ router.post('/facebook-posts', async (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log(`✅ Retrieved ${posts.length} Facebook posts for ${businessName}`);
+    logger.info(`Retrieved ${posts.length} Facebook posts for ${businessName}`);
     res.json(response);
 
   } catch (error) {
-    console.error('Facebook posts fetch error:', error);
+    logger.error('Facebook posts fetch error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -185,7 +186,7 @@ router.post('/instagram-posts', async (req, res) => {
 
     const { businessName, postcode } = bodyValidation.data;
 
-    console.log(`🔍 Fetching Instagram posts for business: ${businessName}${postcode ? ` in ${postcode}` : ''}`);
+    logger.debug(`Fetching Instagram posts for: ${businessName}`);
 
     // Check cache first if postcode is provided
     if (postcode) {
@@ -193,7 +194,7 @@ router.post('/instagram-posts', async (req, res) => {
       const cachedPosts = scrapingCache.get<InstagramPost[]>(`ig_${cacheKey}`);
       
       if (cachedPosts) {
-        console.log(`🎯 Serving cached Instagram posts for ${businessName}`);
+        logger.debug(`Serving cached Instagram posts for ${businessName}`);
         const response: ApiResponse<InstagramPost[]> = {
           success: true,
           data: cachedPosts,
@@ -209,7 +210,7 @@ router.post('/instagram-posts', async (req, res) => {
     // Cache the result if postcode is provided
     if (postcode) {
       const cacheKey = scrapingCache.generateKey(businessName, postcode);
-      scrapingCache.set(`ig_${cacheKey}`, posts, 3600); // 1 hour TTL
+      scrapingCache.set(`ig_${cacheKey}`, posts, CACHE_TTL_SECONDS);
     }
 
     const response: ApiResponse<InstagramPost[]> = {
@@ -218,11 +219,11 @@ router.post('/instagram-posts', async (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log(`✅ Retrieved ${posts.length} Instagram posts for ${businessName}`);
+    logger.info(`Retrieved ${posts.length} Instagram posts for ${businessName}`);
     res.json(response);
 
   } catch (error) {
-    console.error('Instagram posts fetch error:', error);
+    logger.error('Instagram posts fetch error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -253,7 +254,7 @@ router.post('/media-mentions', async (req, res) => {
 
     const { businessName, location, postcode } = bodyValidation.data;
 
-    console.log(`🔍 Fetching media mentions for business: ${businessName}${location ? ` in ${location}` : ''}${postcode ? ` (${postcode})` : ''}`);
+    logger.debug(`Fetching media mentions for: ${businessName}`);
 
     // Check cache first if postcode is provided
     if (postcode) {
@@ -261,7 +262,7 @@ router.post('/media-mentions', async (req, res) => {
       const cachedMentions = scrapingCache.get<MediaMention[]>(`media_${cacheKey}`);
       
       if (cachedMentions) {
-        console.log(`🎯 Serving cached media mentions for ${businessName}`);
+        logger.debug(`Serving cached media mentions for ${businessName}`);
         const response: ApiResponse<MediaMention[]> = {
           success: true,
           data: cachedMentions,
@@ -280,7 +281,7 @@ router.post('/media-mentions', async (req, res) => {
     // Cache the result if postcode is provided
     if (postcode) {
       const cacheKey = scrapingCache.generateKey(businessName, postcode);
-      scrapingCache.set(`media_${cacheKey}`, mentions, 3600); // 1 hour TTL
+      scrapingCache.set(`media_${cacheKey}`, mentions, CACHE_TTL_SECONDS);
     }
 
     const response: ApiResponse<MediaMention[]> = {
@@ -289,11 +290,11 @@ router.post('/media-mentions', async (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log(`✅ Retrieved ${mentions.length} media mentions for ${businessName}`);
+    logger.info(`Retrieved ${mentions.length} media mentions for ${businessName}`);
     res.json(response);
 
   } catch (error) {
-    console.error('Media mentions fetch error:', error);
+    logger.error('Media mentions fetch error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -336,11 +337,11 @@ router.get('/:placeId', async (req, res) => {
     const { placeId } = paramValidation.data;
     const { postcode, bypassCache } = queryValidation.data;
 
-    console.log(`🔍 Fetching full business details for place ID: ${placeId}${postcode ? ` in ${postcode}` : ''}${bypassCache ? ' (bypassing cache)' : ''}`);
+    logger.debug(`Fetching full business details for place ID: ${placeId}`);
 
     // Get rate limiter status for logging
     const rateLimiterStatus = scrapingAggregator.getRateLimiterStatus();
-    console.log(`📊 Rate limiter status before scraping: ${JSON.stringify(rateLimiterStatus)}`);
+    logger.debug(`Rate limiter status before scraping: ${JSON.stringify(rateLimiterStatus)}`);
 
     // Get basic business info from Google Places
     const placeDetails = await googlePlacesService.getPlaceDetails(placeId);
@@ -354,7 +355,7 @@ router.get('/:placeId', async (req, res) => {
       const postcodeMatch = businessAddress.match(/\b([A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2})\b/i);
       if (postcodeMatch) {
         effectivePostcode = postcodeMatch[1];
-        console.log(`📍 Extracted postcode from address: ${effectivePostcode}`);
+        logger.debug(`Extracted postcode from address: ${effectivePostcode}`);
       }
     }
 
@@ -371,7 +372,7 @@ router.get('/:placeId', async (req, res) => {
 
     // Get final rate limiter status
     const finalRateLimiterStatus = scrapingAggregator.getRateLimiterStatus();
-    console.log(`📊 Rate limiter status after scraping: ${JSON.stringify(finalRateLimiterStatus)}`);
+    logger.debug(`Rate limiter status after scraping: ${JSON.stringify(finalRateLimiterStatus)}`);
 
     // Convert to BusinessDetail format
     const businessDetail = scrapingAggregator.toBusinessDetail(
@@ -397,11 +398,11 @@ router.get('/:placeId', async (req, res) => {
     res.set('X-Rate-Limit-Used', finalRateLimiterStatus.inUse.toString());
     res.set('X-Rate-Limit-Available', finalRateLimiterStatus.available.toString());
 
-    console.log(`✅ Retrieved full details for ${businessName}${aggregatedResult.fromCache ? ' (from cache)' : ' (fresh scraping with rate limiting)'}`);
+    logger.info(`Retrieved full details for ${businessName}${aggregatedResult.fromCache ? ' (from cache)' : ' (fresh)'}`);
     res.json(response);
 
   } catch (error) {
-    console.error('Business detail fetch error:', error);
+    logger.error('Business detail fetch error:', error);
 
     const response: ApiResponse<null> = {
       success: false,
@@ -434,7 +435,7 @@ router.get('/rate-limiter/status', (req, res) => {
 
     res.json(response);
   } catch (error) {
-    console.error('Rate limiter status error:', error);
+    logger.error('Rate limiter status error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -484,10 +485,10 @@ router.post('/rate-limiter/config', async (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log(`🔄 Rate limiter config updated: ${JSON.stringify(validation.data)}`);
+    logger.info(`Rate limiter config updated: ${JSON.stringify(validation.data)}`);
     res.json(response);
   } catch (error) {
-    console.error('Rate limiter config update error:', error);
+    logger.error('Rate limiter config update error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -513,10 +514,10 @@ router.post('/rate-limiter/clear', (req, res) => {
       timestamp: new Date(),
     };
 
-    console.log('🧹 Rate limiter cleared');
+    logger.info('Rate limiter cleared');
     res.json(response);
   } catch (error) {
-    console.error('Rate limiter clear error:', error);
+    logger.error('Rate limiter clear error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -550,7 +551,7 @@ router.get('/cache/stats', (req, res) => {
 
     res.json(response);
   } catch (error) {
-    console.error('Cache stats error:', error);
+    logger.error('Cache stats error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -578,7 +579,7 @@ router.post('/cache/clear', (req, res) => {
 
     res.json(response);
   } catch (error) {
-    console.error('Cache clear error:', error);
+    logger.error('Cache clear error:', error);
     
     const response: ApiResponse<null> = {
       success: false,
@@ -606,7 +607,7 @@ router.post('/cache/cleanup', (req, res) => {
 
     res.json(response);
   } catch (error) {
-    console.error('Cache cleanup error:', error);
+    logger.error('Cache cleanup error:', error);
     
     const response: ApiResponse<null> = {
       success: false,

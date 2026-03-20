@@ -5,14 +5,17 @@ import {
   FacebookPost,
   InstagramPost,
   MediaMention,
-  ScrapeResult
+  ScrapeResult,
+  ScrapingErrorType
 } from '@pet-grooming-finder/shared';
 import { googleReviewsScraper } from './google-reviews-scraper.js';
 import { facebookScraper } from './facebook-scraper.js';
 import { instagramScraper } from './instagram-scraper.js';
 import { mediaScraper } from './media-scraper.js';
-import { scrapingCache } from '../services/cache.js';
+import { scrapingCache, CACHE_TTL_SECONDS } from '../services/cache.js';
 import { rateLimitedScraper } from '../services/rate-limiter.js';
+import { ScrapingErrorHandler } from './error-handler.js';
+import { logger } from '../utils/logger.js';
 
 export interface AggregatorParams {
   business: {
@@ -48,7 +51,9 @@ export interface AggregatedResult {
     totalMentions: number;
     successfulScrapes: number;
     failedScrapes: number;
+    partialScrapes: number; // New: count of partial results
     totalDuration: number;
+    warnings: string[]; // New: aggregated warnings
   };
   timestamp: Date;
   fromCache?: boolean; // Indicates if result was served from cache
@@ -58,9 +63,10 @@ export class ScrapingAggregator {
   /**
    * Run all scrapers with rate limiting and retry logic for a given business
    * Uses cache if available and not bypassed
+   * Enhanced with graceful error handling and partial results
    */
   async scrapeAllSources(params: AggregatorParams): Promise<AggregatedResult> {
-    console.log(`🚀 Starting rate-limited aggregated scraping for: ${params.business.name}`);
+    logger.info(`Starting enhanced rate-limited aggregated scraping for: ${params.business.name}`);
     const startTime = Date.now();
     
     // Check cache first (if postcode is provided and cache is not bypassed)
@@ -71,7 +77,7 @@ export class ScrapingAggregator {
       );
 
       if (cachedResult) {
-        console.log(`🎯 Serving cached result for ${params.business.name} in ${params.postcode}`);
+        logger.debug(`Serving cached result for ${params.business.name} in ${params.postcode}`);
         return {
           ...cachedResult,
           fromCache: true
@@ -80,9 +86,9 @@ export class ScrapingAggregator {
     }
 
     // No cache hit, proceed with fresh scraping
-    console.log(`⚡ No cache hit, performing rate-limited fresh scraping for ${params.business.name}`);
+    logger.debug(`No cache hit, performing fresh scraping for ${params.business.name}`);
     
-    // Initialize result structure
+    // Initialize result structure with enhanced error tracking
     const result: AggregatedResult = {
       business: params.business,
       googleReviews: [],
@@ -101,7 +107,9 @@ export class ScrapingAggregator {
         totalMentions: 0,
         successfulScrapes: 0,
         failedScrapes: 0,
-        totalDuration: 0
+        partialScrapes: 0,
+        totalDuration: 0,
+        warnings: []
       },
       timestamp: new Date(),
       fromCache: false
@@ -127,148 +135,222 @@ export class ScrapingAggregator {
       }
     ];
 
-    console.log('📊 Running all scrapers with rate limiting and retry logic...');
-    console.log(`🔧 Rate limiter config: ${JSON.stringify(rateLimitedScraper.getConfig())}`);
-    console.log(`📈 Rate limiter status: ${JSON.stringify(rateLimitedScraper.getStatus())}`);
+    logger.debug('Running all scrapers with rate limiting...');
+    logger.debug(`Rate limiter config: ${JSON.stringify(rateLimitedScraper.getConfig())}`);
+    logger.debug(`Rate limiter status: ${JSON.stringify(rateLimitedScraper.getStatus())}`);
     
     // Execute all scrapers with rate limiting
     const results = await rateLimitedScraper.executeAll(scrapingFunctions);
     
-    // Process Google Reviews result
-    const googleResult = results.find(r => r.name === 'Google Reviews');
-    if (googleResult?.result) {
-      result.googleReviews = googleResult.result.data || [];
-      result.scrapeResults.google = googleResult.result;
-    } else if (googleResult?.error) {
-      console.error('❌ Google Reviews scraping failed:', googleResult.error.message);
-      result.scrapeResults.google = {
-        success: false,
-        source: 'google',
-        timestamp: new Date(),
-        error: googleResult.error.message
-      };
-    }
-
-    // Process Facebook result
-    const facebookResult = results.find(r => r.name === 'Facebook Posts');
-    if (facebookResult?.result) {
-      result.facebookPosts = facebookResult.result.data || [];
-      result.scrapeResults.facebook = facebookResult.result;
-    } else if (facebookResult?.error) {
-      console.error('❌ Facebook scraping failed:', facebookResult.error.message);
-      result.scrapeResults.facebook = {
-        success: false,
-        source: 'facebook',
-        timestamp: new Date(),
-        error: facebookResult.error.message
-      };
-    }
-
-    // Process Instagram result
-    const instagramResult = results.find(r => r.name === 'Instagram Posts');
-    if (instagramResult?.result) {
-      result.instagramPosts = instagramResult.result.data || [];
-      result.scrapeResults.instagram = instagramResult.result;
-    } else if (instagramResult?.error) {
-      console.error('❌ Instagram scraping failed:', instagramResult.error.message);
-      result.scrapeResults.instagram = {
-        success: false,
-        source: 'instagram',
-        timestamp: new Date(),
-        error: instagramResult.error.message
-      };
-    }
-
-    // Process Media result
-    const mediaResult = results.find(r => r.name === 'Media Mentions');
-    if (mediaResult?.result) {
-      result.mediaMentions = mediaResult.result.data || [];
-      result.scrapeResults.media = mediaResult.result;
-    } else if (mediaResult?.error) {
-      console.error('❌ Media scraping failed:', mediaResult.error.message);
-      result.scrapeResults.media = {
-        success: false,
-        source: 'media',
-        timestamp: new Date(),
-        error: mediaResult.error.message
-      };
-    }
+    // Process results with enhanced error handling
+    this.processScrapingResults(results, result);
 
     // Calculate summary statistics
     const endTime = Date.now();
-    result.summary.totalReviews = result.googleReviews.length;
-    result.summary.totalPosts = result.facebookPosts.length + result.instagramPosts.length;
-    result.summary.totalMentions = result.mediaMentions.length;
-    result.summary.successfulScrapes = Object.values(result.scrapeResults)
-      .filter(r => r.success).length;
-    result.summary.failedScrapes = Object.values(result.scrapeResults)
-      .filter(r => !r.success).length;
-    result.summary.totalDuration = endTime - startTime;
+    this.calculateSummaryStatistics(result, endTime - startTime);
 
-    // Calculate individual durations
-    Object.values(result.scrapeResults).forEach(scrapeResult => {
-      if (scrapeResult.duration) {
-        // Duration already set by individual scrapers
-      } else {
-        // Estimate duration if not provided
-        scrapeResult.duration = Math.round(result.summary.totalDuration / 4);
-      }
-    });
+    // Log comprehensive results
+    this.logScrapingResults(result);
 
-    console.log(`✅ Rate-limited aggregated scraping completed in ${result.summary.totalDuration}ms`);
-    console.log(`📊 Results: ${result.summary.totalReviews} reviews, ${result.summary.totalPosts} posts, ${result.summary.totalMentions} mentions`);
-    console.log(`📈 Success rate: ${result.summary.successfulScrapes}/${result.summary.successfulScrapes + result.summary.failedScrapes} scrapers`);
-    console.log(`🔧 Final rate limiter status: ${JSON.stringify(rateLimitedScraper.getStatus())}`);
-
-    // Cache the result if postcode is provided
+    // Cache the result if postcode is provided (even if partial)
     if (params.postcode) {
       try {
         scrapingCache.cacheBusinessResult(
           params.business.name,
           params.postcode,
           result,
-          3600 // 1 hour TTL
+          CACHE_TTL_SECONDS
         );
-        console.log(`💾 Cached result for ${params.business.name} in ${params.postcode}`);
+        logger.debug(`Cached result for ${params.business.name} in ${params.postcode} (${result.summary.successfulScrapes + result.summary.partialScrapes}/${scrapingFunctions.length} sources successful)`);
       } catch (error) {
-        console.warn('⚠️ Failed to cache result:', error);
+        logger.warn('Failed to cache result:', error);
       }
     }
 
     return result;
   }
 
+  private processScrapingResults(
+    results: Array<{ name: string; result?: ScrapeResult; error?: Error }>,
+    aggregatedResult: AggregatedResult
+  ): void {
+    // Process Google Reviews result
+    const googleResult = results.find(r => r.name === 'Google Reviews');
+    if (googleResult?.result) {
+      aggregatedResult.googleReviews = googleResult.result.data || [];
+      aggregatedResult.scrapeResults.google = googleResult.result;
+      
+      if (googleResult.result.warnings) {
+        aggregatedResult.summary.warnings.push(...googleResult.result.warnings.map(w => `Google: ${w}`));
+      }
+    } else if (googleResult?.error) {
+      logger.error('Google Reviews scraping failed:', googleResult.error.message);
+      aggregatedResult.scrapeResults.google = {
+        success: false,
+        source: 'google',
+        timestamp: new Date(),
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          googleResult.error.message,
+          { context: 'Rate limited execution' }
+        )
+      };
+    }
+
+    // Process Facebook result
+    const facebookResult = results.find(r => r.name === 'Facebook Posts');
+    if (facebookResult?.result) {
+      aggregatedResult.facebookPosts = facebookResult.result.data || [];
+      aggregatedResult.scrapeResults.facebook = facebookResult.result;
+      
+      if (facebookResult.result.warnings) {
+        aggregatedResult.summary.warnings.push(...facebookResult.result.warnings.map(w => `Facebook: ${w}`));
+      }
+    } else if (facebookResult?.error) {
+      logger.error('Facebook scraping failed:', facebookResult.error.message);
+      aggregatedResult.scrapeResults.facebook = {
+        success: false,
+        source: 'facebook',
+        timestamp: new Date(),
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          facebookResult.error.message,
+          { context: 'Rate limited execution' }
+        )
+      };
+    }
+
+    // Process Instagram result
+    const instagramResult = results.find(r => r.name === 'Instagram Posts');
+    if (instagramResult?.result) {
+      aggregatedResult.instagramPosts = instagramResult.result.data || [];
+      aggregatedResult.scrapeResults.instagram = instagramResult.result;
+      
+      if (instagramResult.result.warnings) {
+        aggregatedResult.summary.warnings.push(...instagramResult.result.warnings.map(w => `Instagram: ${w}`));
+      }
+    } else if (instagramResult?.error) {
+      logger.error('Instagram scraping failed:', instagramResult.error.message);
+      aggregatedResult.scrapeResults.instagram = {
+        success: false,
+        source: 'instagram',
+        timestamp: new Date(),
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          instagramResult.error.message,
+          { context: 'Rate limited execution' }
+        )
+      };
+    }
+
+    // Process Media result
+    const mediaResult = results.find(r => r.name === 'Media Mentions');
+    if (mediaResult?.result) {
+      aggregatedResult.mediaMentions = mediaResult.result.data || [];
+      aggregatedResult.scrapeResults.media = mediaResult.result;
+      
+      if (mediaResult.result.warnings) {
+        aggregatedResult.summary.warnings.push(...mediaResult.result.warnings.map(w => `Media: ${w}`));
+      }
+    } else if (mediaResult?.error) {
+      logger.error('Media scraping failed:', mediaResult.error.message);
+      aggregatedResult.scrapeResults.media = {
+        success: false,
+        source: 'media',
+        timestamp: new Date(),
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          mediaResult.error.message,
+          { context: 'Rate limited execution' }
+        )
+      };
+    }
+  }
+
+  private calculateSummaryStatistics(result: AggregatedResult, totalDuration: number): void {
+    result.summary.totalReviews = result.googleReviews.length;
+    result.summary.totalPosts = result.facebookPosts.length + result.instagramPosts.length;
+    result.summary.totalMentions = result.mediaMentions.length;
+    
+    // Count successful, partial, and failed scrapes
+    Object.values(result.scrapeResults).forEach(scrapeResult => {
+      if (scrapeResult.success) {
+        if (scrapeResult.partialResults) {
+          result.summary.partialScrapes++;
+        } else {
+          result.summary.successfulScrapes++;
+        }
+      } else {
+        result.summary.failedScrapes++;
+      }
+      
+      // Set duration if not already provided
+      if (!scrapeResult.duration) {
+        scrapeResult.duration = Math.round(totalDuration / 4);
+      }
+    });
+
+    result.summary.totalDuration = totalDuration;
+  }
+
+  private logScrapingResults(result: AggregatedResult): void {
+    const { summary } = result;
+    
+    logger.info(`Aggregated scraping completed in ${summary.totalDuration}ms`);
+    logger.info(`Results: ${summary.totalReviews} reviews, ${summary.totalPosts} posts, ${summary.totalMentions} mentions`);
+    logger.debug(`Success rate: ${summary.successfulScrapes} successful, ${summary.partialScrapes} partial, ${summary.failedScrapes} failed`);
+
+    if (summary.warnings.length > 0) {
+      logger.warn(`Warnings (${summary.warnings.length}): ${summary.warnings.join('; ')}`);
+    }
+
+    Object.entries(result.scrapeResults).forEach(([source, scrapeResult]) => {
+      if (!scrapeResult.success && scrapeResult.error) {
+        const error = scrapeResult.error;
+        const userFriendlyMsg = ScrapingErrorHandler.getUserFriendlyMessage(error);
+        logger.warn(`${source} failed: ${error.message} (${userFriendlyMsg})`);
+      }
+    });
+
+    logger.debug(`Final rate limiter status: ${JSON.stringify(rateLimitedScraper.getStatus())}`);
+  }
+
   private async scrapeGoogleReviews(params: AggregatorParams): Promise<ScrapeResult> {
     const startTime = Date.now();
     
     try {
-      console.log('🔍 Scraping Google Reviews...');
+      logger.debug('Scraping Google Reviews...');
       
       if (!params.business.placeId) {
-        throw new Error('Google Reviews scraping requires placeId');
+        return {
+          success: false,
+          error: ScrapingErrorHandler.createScrapingError(
+            ScrapingErrorType.INVALID_PARAMETERS,
+            'Google Reviews scraping requires placeId',
+            { businessName: params.business.name }
+          ),
+          source: 'google',
+          timestamp: new Date(),
+          duration: Date.now() - startTime
+        };
       }
 
-      const reviews = await googleReviewsScraper.scrapeReviews(
+      return await googleReviewsScraper.scrapeReviews(
         params.business.placeId,
         params.maxReviews || 5
       );
-
-      const duration = Date.now() - startTime;
       
-      return {
-        success: true,
-        data: reviews,
-        source: 'google',
-        timestamp: new Date(),
-        duration
-      };
     } catch (error) {
       const duration = Date.now() - startTime;
-      console.error('Google Reviews scraping error:', error);
+      logger.error('Google Reviews scraping error:', error);
       
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          error instanceof Error ? error.message : 'Unknown error',
+          { businessName: params.business.name, placeId: params.business.placeId }
+        ),
         source: 'google',
         timestamp: new Date(),
         duration
@@ -280,28 +362,23 @@ export class ScrapingAggregator {
     const startTime = Date.now();
     
     try {
-      console.log('📘 Scraping Facebook Posts...');
+      logger.debug('Scraping Facebook Posts...');
       
-      const posts = await facebookScraper.scrapeFacebookPosts({
+      return await facebookScraper.scrapeFacebookPosts({
         businessName: params.business.name
       });
-
-      const duration = Date.now() - startTime;
       
-      return {
-        success: true,
-        data: posts,
-        source: 'facebook',
-        timestamp: new Date(),
-        duration
-      };
     } catch (error) {
       const duration = Date.now() - startTime;
-      console.error('Facebook scraping error:', error);
+      logger.error('Facebook scraping error:', error);
       
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          error instanceof Error ? error.message : 'Unknown error',
+          { businessName: params.business.name }
+        ),
         source: 'facebook',
         timestamp: new Date(),
         duration
@@ -313,28 +390,23 @@ export class ScrapingAggregator {
     const startTime = Date.now();
     
     try {
-      console.log('📸 Scraping Instagram Posts...');
+      logger.debug('Scraping Instagram Posts...');
       
-      const posts = await instagramScraper.scrapeInstagramPosts({
+      return await instagramScraper.scrapeInstagramPosts({
         businessName: params.business.name
       });
-
-      const duration = Date.now() - startTime;
       
-      return {
-        success: true,
-        data: posts,
-        source: 'instagram',
-        timestamp: new Date(),
-        duration
-      };
     } catch (error) {
       const duration = Date.now() - startTime;
-      console.error('Instagram scraping error:', error);
+      logger.error('Instagram scraping error:', error);
       
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          error instanceof Error ? error.message : 'Unknown error',
+          { businessName: params.business.name }
+        ),
         source: 'instagram',
         timestamp: new Date(),
         duration
@@ -346,29 +418,24 @@ export class ScrapingAggregator {
     const startTime = Date.now();
     
     try {
-      console.log('🌐 Scraping Media Mentions...');
+      logger.debug('Scraping Media Mentions...');
       
-      const mentions = await mediaScraper.scrapeMediaMentions({
+      return await mediaScraper.scrapeMediaMentions({
         businessName: params.business.name,
         location: params.location
       });
-
-      const duration = Date.now() - startTime;
       
-      return {
-        success: true,
-        data: mentions,
-        source: 'media',
-        timestamp: new Date(),
-        duration
-      };
     } catch (error) {
       const duration = Date.now() - startTime;
-      console.error('Media scraping error:', error);
+      logger.error('Media scraping error:', error);
       
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          error instanceof Error ? error.message : 'Unknown error',
+          { businessName: params.business.name, location: params.location }
+        ),
         source: 'media',
         timestamp: new Date(),
         duration
@@ -378,6 +445,7 @@ export class ScrapingAggregator {
 
   /**
    * Convert aggregated result to BusinessDetail format
+   * Enhanced to include error information in lastScraped
    */
   toBusinessDetail(aggregatedResult: AggregatedResult, baseData?: Partial<Business>): BusinessDetail {
     const business = aggregatedResult.business;
@@ -401,16 +469,16 @@ export class ScrapingAggregator {
       instagramPosts: aggregatedResult.instagramPosts,
       mediaMentions: aggregatedResult.mediaMentions,
       lastScraped: {
-        google: aggregatedResult.scrapeResults.google.success 
+        google: aggregatedResult.scrapeResults.google.success || aggregatedResult.scrapeResults.google.partialResults
           ? aggregatedResult.scrapeResults.google.timestamp 
           : undefined,
-        facebook: aggregatedResult.scrapeResults.facebook.success 
+        facebook: aggregatedResult.scrapeResults.facebook.success || aggregatedResult.scrapeResults.facebook.partialResults
           ? aggregatedResult.scrapeResults.facebook.timestamp 
           : undefined,
-        instagram: aggregatedResult.scrapeResults.instagram.success 
+        instagram: aggregatedResult.scrapeResults.instagram.success || aggregatedResult.scrapeResults.instagram.partialResults
           ? aggregatedResult.scrapeResults.instagram.timestamp 
           : undefined,
-        media: aggregatedResult.scrapeResults.media.success 
+        media: aggregatedResult.scrapeResults.media.success || aggregatedResult.scrapeResults.media.partialResults
           ? aggregatedResult.scrapeResults.media.timestamp 
           : undefined
       }
@@ -434,17 +502,28 @@ export class ScrapingAggregator {
 
   /**
    * Selective scraping - only run specific scrapers with rate limiting
+   * Enhanced with error handling
    */
   async scrapeSelected(
     params: AggregatorParams,
     selectedSources: ('google' | 'facebook' | 'instagram' | 'media')[]
   ): Promise<Partial<AggregatedResult>> {
-    console.log(`🎯 Running selective rate-limited scraping for sources: ${selectedSources.join(', ')}`);
+    logger.debug(`Running selective scraping for sources: ${selectedSources.join(', ')}`);
     
     const result: Partial<AggregatedResult> = {
       business: params.business,
       timestamp: new Date(),
-      scrapeResults: {} as any
+      scrapeResults: {} as any,
+      summary: {
+        totalReviews: 0,
+        totalPosts: 0,
+        totalMentions: 0,
+        successfulScrapes: 0,
+        failedScrapes: 0,
+        partialScrapes: 0,
+        totalDuration: 0,
+        warnings: []
+      }
     };
 
     const scrapingFunctions: Array<{ fn: () => Promise<ScrapeResult>; name: string }> = [];
@@ -477,34 +556,45 @@ export class ScrapingAggregator {
     // Execute selected scrapers with rate limiting
     const results = await rateLimitedScraper.executeAll(scrapingFunctions);
 
-    // Process results
-    results.forEach((scraperResult) => {
-      const scrapeResult = scraperResult.result || {
-        success: false,
-        source: scraperResult.name.toLowerCase().replace(' ', ''),
-        timestamp: new Date(),
-        error: scraperResult.error?.message || 'Unknown error'
-      };
+    // Process results with enhanced error handling
+    const tempResult = {
+      business: params.business,
+      googleReviews: [],
+      facebookPosts: [],
+      instagramPosts: [],
+      mediaMentions: [],
+      scrapeResults: {
+        google: { success: false, source: 'google', timestamp: new Date() },
+        facebook: { success: false, source: 'facebook', timestamp: new Date() },
+        instagram: { success: false, source: 'instagram', timestamp: new Date() },
+        media: { success: false, source: 'media', timestamp: new Date() }
+      },
+      summary: result.summary!,
+      timestamp: new Date(),
+      fromCache: false
+    };
 
-      switch (scraperResult.name) {
-        case 'Google Reviews':
-          result.googleReviews = scrapeResult.data || [];
-          result.scrapeResults!.google = scrapeResult;
-          break;
-        case 'Facebook Posts':
-          result.facebookPosts = scrapeResult.data || [];
-          result.scrapeResults!.facebook = scrapeResult;
-          break;
-        case 'Instagram Posts':
-          result.instagramPosts = scrapeResult.data || [];
-          result.scrapeResults!.instagram = scrapeResult;
-          break;
-        case 'Media Mentions':
-          result.mediaMentions = scrapeResult.data || [];
-          result.scrapeResults!.media = scrapeResult;
-          break;
-      }
-    });
+    this.processScrapingResults(results, tempResult);
+
+    // Copy relevant results back
+    if (selectedSources.includes('google')) {
+      result.googleReviews = tempResult.googleReviews;
+      result.scrapeResults!.google = tempResult.scrapeResults.google;
+    }
+    if (selectedSources.includes('facebook')) {
+      result.facebookPosts = tempResult.facebookPosts;
+      result.scrapeResults!.facebook = tempResult.scrapeResults.facebook;
+    }
+    if (selectedSources.includes('instagram')) {
+      result.instagramPosts = tempResult.instagramPosts;
+      result.scrapeResults!.instagram = tempResult.scrapeResults.instagram;
+    }
+    if (selectedSources.includes('media')) {
+      result.mediaMentions = tempResult.mediaMentions;
+      result.scrapeResults!.media = tempResult.scrapeResults.media;
+    }
+
+    result.summary = tempResult.summary;
 
     return result;
   }
@@ -559,6 +649,40 @@ export class ScrapingAggregator {
    */
   clearRateLimiter() {
     rateLimitedScraper.clear();
+  }
+
+  /**
+   * Get detailed error information for debugging
+   */
+  getErrorSummary(result: AggregatedResult): {
+    hasErrors: boolean;
+    hasWarnings: boolean;
+    errorCount: number;
+    warningCount: number;
+    errors: Array<{ source: string; type: string; message: string; userFriendly: string }>;
+    warnings: string[];
+  } {
+    const errors: Array<{ source: string; type: string; message: string; userFriendly: string }> = [];
+    
+    Object.entries(result.scrapeResults).forEach(([source, scrapeResult]) => {
+      if (!scrapeResult.success && scrapeResult.error) {
+        errors.push({
+          source,
+          type: scrapeResult.error.type,
+          message: scrapeResult.error.message,
+          userFriendly: ScrapingErrorHandler.getUserFriendlyMessage(scrapeResult.error)
+        });
+      }
+    });
+
+    return {
+      hasErrors: errors.length > 0,
+      hasWarnings: result.summary.warnings.length > 0,
+      errorCount: errors.length,
+      warningCount: result.summary.warnings.length,
+      errors,
+      warnings: result.summary.warnings
+    };
   }
 }
 

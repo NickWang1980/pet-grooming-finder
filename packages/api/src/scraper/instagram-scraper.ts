@@ -1,39 +1,194 @@
 import { Page } from 'playwright';
 import { browserManager } from './browser.js';
-import { InstagramPost } from '@pet-grooming-finder/shared';
+import { InstagramPost, ScrapeResult, ScrapingErrorType, PartialScrapeResult } from '@pet-grooming-finder/shared';
+import { ScrapingErrorHandler } from './error-handler.js';
 
 export interface InstagramScrapingParams {
   businessName: string;
 }
 
 export class InstagramScraper {
-  private async searchForBusinessProfile(page: Page, businessName: string): Promise<string | null> {
+  async scrapeInstagramPosts(params: InstagramScrapingParams): Promise<ScrapeResult> {
+    const startTime = Date.now();
+    let page: Page | null = null;
+    const warnings: string[] = [];
+    
     try {
-      // Navigate to Instagram search
+      console.log(`🕷️ Starting Instagram scraping for: ${params.businessName}`);
+      page = await browserManager.createPage();
+      
+      // Set a longer timeout for Instagram
+      page.setDefaultTimeout(30000);
+      
+      // Set Instagram user agent
+      await page.setExtraHTTPHeaders({
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.5',
+        'Accept-Encoding': 'gzip, deflate',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
+      });
+      
+      // Search for the business profile
+      const searchResult = await this.searchForBusinessProfileSafely(page, params.businessName);
+      
+      if (!searchResult.success) {
+        return {
+          success: false,
+          error: searchResult.error,
+          source: 'instagram',
+          timestamp: new Date(),
+          duration: Date.now() - startTime,
+          warnings
+        };
+      }
+      
+      if (!searchResult.profileUrl) {
+        return {
+          success: false,
+          error: ScrapingErrorHandler.createScrapingError(
+            ScrapingErrorType.CONTENT_NOT_FOUND,
+            `No Instagram profile found for: ${params.businessName}`,
+            { businessName: params.businessName }
+          ),
+          source: 'instagram',
+          timestamp: new Date(),
+          duration: Date.now() - startTime,
+          warnings
+        };
+      }
+      
+      console.log(`📄 Found Instagram profile: ${searchResult.profileUrl}`);
+      
+      // Navigate to the business profile (if not already there)
+      if (page.url() !== searchResult.profileUrl) {
+        const navResult = await ScrapingErrorHandler.safeNavigate(page, searchResult.profileUrl);
+        if (!navResult.success) {
+          return {
+            success: false,
+            error: navResult.error,
+            source: 'instagram',
+            timestamp: new Date(),
+            duration: Date.now() - startTime,
+            warnings
+          };
+        }
+      }
+      
+      // Handle Instagram-specific blocking mechanisms
+      await this.handleInstagramSpecificBlocking(page);
+      
+      // Check for blocking after navigation
+      const pageAnalysis = await ScrapingErrorHandler.analyzePage(page, 'Instagram');
+      if (pageAnalysis && !pageAnalysis.recoverable) {
+        return {
+          success: false,
+          error: pageAnalysis,
+          source: 'instagram',
+          timestamp: new Date(),
+          duration: Date.now() - startTime,
+          warnings
+        };
+      }
+      
+      if (pageAnalysis) {
+        warnings.push(ScrapingErrorHandler.getUserFriendlyMessage(pageAnalysis));
+      }
+      
+      // Scrape posts from the profile with partial results support
+      const postsResult = await this.scrapeProfilePostsSafely(page);
+      
+      const duration = Date.now() - startTime;
+      
+      if (postsResult.data.length === 0 && postsResult.errors.length > 0) {
+        return {
+          success: false,
+          error: postsResult.errors[0],
+          source: 'instagram',
+          timestamp: new Date(),
+          duration,
+          warnings: [...warnings, ...postsResult.warnings]
+        };
+      }
+      
+      const success = postsResult.errors.length === 0;
+      console.log(`${success ? '✅' : '⚠️'} Scraped ${postsResult.data.length} Instagram posts ${success ? 'successfully' : 'with warnings'}`);
+      
+      return {
+        success: true,
+        data: postsResult.data,
+        source: 'instagram',
+        timestamp: new Date(),
+        duration,
+        partialResults: !success || postsResult.data.length === 0,
+        warnings: [...warnings, ...postsResult.warnings]
+      };
+      
+    } catch (error) {
+      const duration = Date.now() - startTime;
+      console.error('Instagram scraping error:', error);
+      
+      return {
+        success: false,
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.UNKNOWN_ERROR,
+          `Instagram scraping failed for ${params.businessName}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          { businessName: params.businessName }
+        ),
+        source: 'instagram',
+        timestamp: new Date(),
+        duration,
+        warnings
+      };
+    } finally {
+      if (page) {
+        await browserManager.closePage(page);
+      }
+    }
+  }
+
+  private async searchForBusinessProfileSafely(
+    page: Page, 
+    businessName: string
+  ): Promise<{ success: boolean; profileUrl?: string; error?: any }> {
+    try {
       const searchUrl = `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(businessName)}`;
       console.log(`🔍 Searching Instagram for: ${businessName}`);
       
-      await page.goto(searchUrl, { waitUntil: 'networkidle', timeout: 30000 });
+      const navResult = await ScrapingErrorHandler.safeNavigate(page, searchUrl);
+      if (!navResult.success) {
+        return { success: false, error: navResult.error };
+      }
       
       // Wait for search results to load
       await page.waitForTimeout(3000);
       
-      // Look for profile links in search results
-      const profileLinks = await page.locator('a[href^="/"]').all();
+      // Check for blocking on search page
+      const searchPageAnalysis = await ScrapingErrorHandler.analyzePage(page, 'Instagram search');
+      if (searchPageAnalysis && !searchPageAnalysis.recoverable) {
+        return { success: false, error: searchPageAnalysis };
+      }
       
-      for (const link of profileLinks) {
-        const href = await link.getAttribute('href');
-        const text = await link.textContent();
+      try {
+        // Look for profile links in search results
+        const profileLinks = await page.locator('a[href^="/"]').all();
         
-        if (href && 
-            href.match(/^\/[a-zA-Z0-9_.]+\/$/) && // Instagram username pattern
-            !href.includes('/p/') && // Not a post
-            !href.includes('/reel/') && // Not a reel
-            !href.includes('/explore/') && // Not explore
-            text && 
-            text.toLowerCase().includes(businessName.toLowerCase().split(' ')[0])) {
-          return `https://www.instagram.com${href}`;
+        for (const link of profileLinks) {
+          const href = await link.getAttribute('href');
+          const text = await link.textContent();
+          
+          if (href && 
+              href.match(/^\/[a-zA-Z0-9_.]+\/$/) && // Instagram username pattern
+              !href.includes('/p/') && // Not a post
+              !href.includes('/reel/') && // Not a reel
+              !href.includes('/explore/') && // Not explore
+              text && 
+              text.toLowerCase().includes(businessName.toLowerCase().split(' ')[0])) {
+            return { success: true, profileUrl: `https://www.instagram.com${href}` };
+          }
         }
+      } catch (error) {
+        console.warn('Error searching in Instagram results:', error);
       }
       
       // Alternative: try direct username search approach
@@ -53,13 +208,15 @@ export class InstagramScraper {
       for (const username of possibleUsernames) {
         try {
           const profileUrl = `https://www.instagram.com/${username}/`;
-          await page.goto(profileUrl, { waitUntil: 'networkidle', timeout: 15000 });
+          const response = await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
           
-          // Check if profile exists (not 404)
-          const pageTitle = await page.title();
-          if (!pageTitle.includes('Page Not Found') && !pageTitle.includes('404')) {
-            console.log(`✅ Found potential Instagram profile: ${profileUrl}`);
-            return profileUrl;
+          if (response && response.status() === 200) {
+            // Check if profile exists (not 404)
+            const pageTitle = await page.title();
+            if (!pageTitle.includes('Page Not Found') && !pageTitle.includes('404')) {
+              console.log(`✅ Found potential Instagram profile: ${profileUrl}`);
+              return { success: true, profileUrl };
+            }
           }
         } catch (error) {
           // Continue to next username
@@ -67,14 +224,102 @@ export class InstagramScraper {
         }
       }
       
-      return null;
+      return { 
+        success: false, 
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.CONTENT_NOT_FOUND,
+          `No Instagram profile found for "${businessName}"`,
+          { businessName, searchUrl }
+        )
+      };
+      
     } catch (error) {
-      console.warn('Error searching for Instagram profile:', error);
-      return null;
+      return { 
+        success: false, 
+        error: ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.NETWORK_ERROR,
+          `Error searching for Instagram profile: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          { businessName }
+        )
+      };
     }
   }
 
-  private async scrapeProfilePosts(page: Page): Promise<InstagramPost[]> {
+  private async handleInstagramSpecificBlocking(page: Page): Promise<void> {
+    try {
+      // Handle login prompts
+      const loginPrompts = [
+        'input[name="username"]',
+        'input[type="text"][placeholder*="username"]',
+        'button:has-text("Log In")',
+        'button:has-text("Sign Up")'
+      ];
+
+      let loginPromptFound = false;
+      for (const selector of loginPrompts) {
+        try {
+          const element = await page.locator(selector).first();
+          if (await element.isVisible({ timeout: 2000 })) {
+            loginPromptFound = true;
+            console.log('⚠️ Instagram login prompt detected');
+            break;
+          }
+        } catch {
+          // Continue checking
+        }
+      }
+
+      if (loginPromptFound) {
+        // Try to find and click close buttons
+        const bypassButtons = [
+          'button[aria-label="Close"]',
+          'button:has-text("Not Now")',
+          'svg[aria-label="Close"]',
+          '[data-testid="close-button"]'
+        ];
+
+        for (const selector of bypassButtons) {
+          try {
+            const button = page.locator(selector).first();
+            if (await button.isVisible({ timeout: 2000 })) {
+              await button.click();
+              console.log(`🔓 Bypassed login prompt with: ${selector}`);
+              await page.waitForTimeout(2000);
+              break;
+            }
+          } catch {
+            // Continue trying other selectors
+          }
+        }
+      }
+
+      // Handle notification permission requests
+      const notificationPrompts = [
+        'button:has-text("Not Now")',
+        'button[aria-label="Cancel"]',
+        'button[data-testid="turnOnNotifications"]'
+      ];
+
+      for (const selector of notificationPrompts) {
+        try {
+          const button = page.locator(selector).first();
+          if (await button.isVisible({ timeout: 1000 })) {
+            await button.click();
+            console.log(`🔕 Declined notifications with: ${selector}`);
+            await page.waitForTimeout(1000);
+            break;
+          }
+        } catch {
+          // Continue checking
+        }
+      }
+
+    } catch (error) {
+      console.warn('Error handling Instagram specific blocking:', error);
+    }
+  }
+
+  private async scrapeProfilePostsSafely(page: Page): Promise<PartialScrapeResult<InstagramPost>> {
     try {
       console.log('📱 Scraping Instagram posts...');
       
@@ -85,7 +330,18 @@ export class InstagramScraper {
       const privateProfile = await page.locator('h2:has-text("This Account is Private")').count();
       if (privateProfile > 0) {
         console.log('🔒 Instagram profile is private - cannot access posts');
-        return [];
+        return {
+          data: [],
+          errors: [ScrapingErrorHandler.createScrapingError(
+            ScrapingErrorType.ACCESS_BLOCKED,
+            'Instagram profile is private',
+            { context: 'Instagram profile access' },
+            false
+          )],
+          warnings: ['Profile is private - posts are not accessible'],
+          totalAttempted: 0,
+          successfullyScraped: 0
+        };
       }
       
       // Scroll down to ensure posts are loaded
@@ -94,12 +350,23 @@ export class InstagramScraper {
         await page.waitForTimeout(1500);
       }
       
-      // Extract posts
-      const posts = await page.evaluate(() => {
-        const extractedPosts: InstagramPost[] = [];
+      // Extract basic post information
+      const basicPostsResult = await page.evaluate(() => {
+        const extractedPosts: Array<{
+          postUrl: string;
+          imageUrl: string;
+          postId: string;
+        }> = [];
+        const errors: string[] = [];
+        const warnings: string[] = [];
         
         // Look for post links in the profile grid
         const postLinks = document.querySelectorAll('a[href*="/p/"]');
+        
+        if (postLinks.length === 0) {
+          errors.push('No posts found on profile - profile may be empty or structure changed');
+          return { posts: extractedPosts, errors, warnings, totalAttempted: 0 };
+        }
         
         // Process up to 3 posts
         const postsToProcess = Math.min(postLinks.length, 3);
@@ -115,43 +382,71 @@ export class InstagramScraper {
             const imgElement = linkElement.querySelector('img');
             const imageUrl = imgElement?.src || imgElement?.getAttribute('data-src') || '';
             
-            // Extract basic info from the link's structure
+            // Extract post ID
             const postId = postUrl.split('/p/')[1]?.split('/')[0] || `ig-post-${Date.now()}-${i}`;
             
-            // For now, we'll use placeholder values for likes and timestamp
-            // In a more sophisticated scraper, we could open each post to get detailed info
-            const post: InstagramPost = {
-              id: postId,
-              imageUrl,
-              caption: '', // Would need to open individual post to get caption
-              timestamp: new Date(Date.now() - (i * 24 * 60 * 60 * 1000)), // Approximate timestamps
-              likes: 0, // Would need to open individual post to get likes
-              comments: 0,
-              postUrl
-            };
-            
-            if (imageUrl) {
-              extractedPosts.push(post);
+            if (imageUrl && postUrl) {
+              extractedPosts.push({
+                postUrl,
+                imageUrl,
+                postId
+              });
+            } else {
+              warnings.push(`Post ${i + 1}: Missing image or URL`);
             }
           } catch (error) {
-            console.warn(`Error processing Instagram post ${i}:`, error);
+            const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+            errors.push(`Post ${i + 1}: Failed to extract basic info - ${errorMessage}`);
           }
         }
         
-        return extractedPosts;
+        return { posts: extractedPosts, errors, warnings, totalAttempted: postsToProcess };
       });
+
+      if (basicPostsResult.posts.length === 0) {
+        return {
+          data: [],
+          errors: basicPostsResult.errors.map(error => 
+            ScrapingErrorHandler.createScrapingError(
+              ScrapingErrorType.PAGE_STRUCTURE_CHANGED,
+              error,
+              { context: 'Instagram posts extraction' }
+            )
+          ),
+          warnings: basicPostsResult.warnings,
+          totalAttempted: basicPostsResult.totalAttempted,
+          successfullyScraped: 0
+        };
+      }
       
-      // Now get detailed information by visiting each post
+      // Get detailed information by visiting each post
       const detailedPosts: InstagramPost[] = [];
+      const detailErrors: string[] = [];
       
-      for (let i = 0; i < Math.min(posts.length, 3); i++) {
-        const post = posts[i];
+      for (let i = 0; i < Math.min(basicPostsResult.posts.length, 3); i++) {
+        const basicPost = basicPostsResult.posts[i];
         
         try {
-          console.log(`📖 Getting details for post ${i + 1}/${posts.length}`);
+          console.log(`📖 Getting details for post ${i + 1}/${basicPostsResult.posts.length}`);
           
-          // Navigate to the individual post
-          await page.goto(post.postUrl!, { waitUntil: 'networkidle', timeout: 15000 });
+          // Navigate to the individual post with error handling
+          const navResult = await ScrapingErrorHandler.safeNavigate(page, basicPost.postUrl);
+          if (!navResult.success) {
+            detailErrors.push(`Post ${i + 1}: Failed to load details - ${navResult.error?.message}`);
+            
+            // Add basic post info even if we couldn't get details
+            detailedPosts.push({
+              id: basicPost.postId,
+              imageUrl: basicPost.imageUrl,
+              caption: '',
+              timestamp: new Date(Date.now() - (i * 24 * 60 * 60 * 1000)),
+              likes: 0,
+              comments: 0,
+              postUrl: basicPost.postUrl
+            });
+            continue;
+          }
+          
           await page.waitForTimeout(3000);
           
           // Extract detailed information
@@ -218,12 +513,15 @@ export class InstagramScraper {
             return { caption, likes, timestamp };
           });
           
-          // Update the post with detailed information
+          // Create detailed post
           const detailedPost: InstagramPost = {
-            ...post,
+            id: basicPost.postId,
+            imageUrl: basicPost.imageUrl,
             caption: detailedInfo.caption || '',
             likes: detailedInfo.likes,
-            timestamp: detailedInfo.timestamp
+            timestamp: detailedInfo.timestamp,
+            comments: 0, // Comments are harder to extract reliably
+            postUrl: basicPost.postUrl
           };
           
           detailedPosts.push(detailedPost);
@@ -232,88 +530,57 @@ export class InstagramScraper {
           await page.waitForTimeout(1000);
           
         } catch (error) {
-          console.warn(`Error getting details for post ${i}:`, error);
-          // Add the basic post info even if we couldn't get details
-          detailedPosts.push(post);
+          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+          detailErrors.push(`Post ${i + 1}: Error getting details - ${errorMessage}`);
+          
+          // Add basic post info even if we couldn't get details
+          detailedPosts.push({
+            id: basicPost.postId,
+            imageUrl: basicPost.imageUrl,
+            caption: '',
+            timestamp: new Date(Date.now() - (i * 24 * 60 * 60 * 1000)),
+            likes: 0,
+            comments: 0,
+            postUrl: basicPost.postUrl
+          });
         }
       }
       
-      console.log(`✅ Successfully scraped ${detailedPosts.length} Instagram posts`);
-      return detailedPosts;
+      // Combine all errors and warnings
+      const allErrors = [...basicPostsResult.errors, ...detailErrors];
+      const allWarnings = [...basicPostsResult.warnings];
       
-    } catch (error) {
-      console.error('Error scraping Instagram posts:', error);
-      return [];
-    }
-  }
+      // Convert to proper error objects
+      const scrapingErrors = allErrors.map(error => 
+        ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.PAGE_STRUCTURE_CHANGED,
+          error,
+          { context: 'Instagram posts extraction' }
+        )
+      );
 
-  async scrapeInstagramPosts(params: InstagramScrapingParams): Promise<InstagramPost[]> {
-    let page: Page | null = null;
-    
-    try {
-      console.log(`🕷️ Starting Instagram scraping for: ${params.businessName}`);
-      page = await browserManager.createPage();
+      console.log(`✅ Successfully processed ${basicPostsResult.totalAttempted} posts, extracted ${detailedPosts.length} posts`);
       
-      // Set a longer timeout for Instagram
-      page.setDefaultTimeout(30000);
-      
-      // Set Instagram user agent
-      await page.setExtraHTTPHeaders({
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.5',
-        'Accept-Encoding': 'gzip, deflate',
-        'Cache-Control': 'no-cache',
-        'Pragma': 'no-cache'
-      });
-      
-      // Search for the business profile
-      const profileUrl = await this.searchForBusinessProfile(page, params.businessName);
-      
-      if (!profileUrl) {
-        console.log(`❌ No Instagram profile found for: ${params.businessName}`);
-        return [];
-      }
-      
-      console.log(`📄 Found Instagram profile: ${profileUrl}`);
-      
-      // Navigate to the business profile (if not already there)
-      if (page.url() !== profileUrl) {
-        await page.goto(profileUrl, { waitUntil: 'networkidle', timeout: 30000 });
-      }
-      
-      // Handle potential login prompts
-      try {
-        // Check if we hit a login wall
-        const loginElements = await page.locator('input[name="username"], input[type="text"][placeholder*="username"]').count();
-        if (loginElements > 0) {
-          console.log('⚠️ Instagram requires login - attempting to continue without login');
-          // Try to find and click "Not now" or close buttons
-          const closeButtons = page.locator('button[aria-label="Close"], button:has-text("Not Now"), svg[aria-label="Close"]');
-          if (await closeButtons.count() > 0) {
-            await closeButtons.first().click();
-            await page.waitForTimeout(2000);
-          }
-        }
-      } catch (error) {
-        console.warn('Could not handle login prompt:', error);
-      }
-      
-      // Scrape posts from the profile
-      const posts = await this.scrapeProfilePosts(page);
-      
-      if (posts.length === 0) {
-        console.log(`⚠️ No posts found on Instagram profile for: ${params.businessName}`);
-      }
-      
-      return posts;
+      return {
+        data: detailedPosts,
+        errors: scrapingErrors,
+        warnings: allWarnings,
+        totalAttempted: basicPostsResult.totalAttempted,
+        successfullyScraped: detailedPosts.length
+      };
       
     } catch (error) {
-      console.error('Instagram scraping error:', error);
-      return [];
-    } finally {
-      if (page) {
-        await browserManager.closePage(page);
-      }
+      return {
+        data: [],
+        errors: [ScrapingErrorHandler.createScrapingError(
+          ScrapingErrorType.PAGE_STRUCTURE_CHANGED,
+          `Failed to extract Instagram posts: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          { context: 'Instagram posts extraction' }
+        )],
+        warnings: [],
+        totalAttempted: 3,
+        successfullyScraped: 0
+      };
     }
   }
 }

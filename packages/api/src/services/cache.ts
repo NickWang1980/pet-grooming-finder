@@ -1,4 +1,5 @@
 import { CacheEntry } from '@pet-grooming-finder/shared';
+import { logger } from '../utils/logger.js';
 
 /**
  * In-memory cache service with TTL support
@@ -36,7 +37,7 @@ export class InMemoryCache {
     };
 
     this.cache.set(key, entry);
-    console.log(`💾 Cache SET: ${key} (TTL: ${ttl / 1000}s)`);
+    logger.debug(`Cache SET: ${key} (TTL: ${ttl / 1000}s)`);
   }
 
   /**
@@ -46,7 +47,7 @@ export class InMemoryCache {
     const entry = this.cache.get(key);
     
     if (!entry) {
-      console.log(`🔍 Cache MISS: ${key}`);
+      logger.debug(`Cache MISS: ${key}`);
       return null;
     }
 
@@ -55,13 +56,13 @@ export class InMemoryCache {
     const expiryTime = entry.timestamp.getTime() + entry.ttl;
     
     if (now > expiryTime) {
-      console.log(`⏰ Cache EXPIRED: ${key} (expired ${Math.round((now - expiryTime) / 1000)}s ago)`);
+      logger.debug(`Cache EXPIRED: ${key} (expired ${Math.round((now - expiryTime) / 1000)}s ago)`);
       this.cache.delete(key);
       return null;
     }
 
     const timeLeft = Math.round((expiryTime - now) / 1000);
-    console.log(`🎯 Cache HIT: ${key} (${timeLeft}s remaining)`);
+    logger.debug(`Cache HIT: ${key} (${timeLeft}s remaining)`);
     return entry.data as T;
   }
 
@@ -78,7 +79,7 @@ export class InMemoryCache {
   delete(key: string): boolean {
     const deleted = this.cache.delete(key);
     if (deleted) {
-      console.log(`🗑️ Cache DELETE: ${key}`);
+      logger.debug(`Cache DELETE: ${key}`);
     }
     return deleted;
   }
@@ -89,7 +90,7 @@ export class InMemoryCache {
   clear(): void {
     const count = this.cache.size;
     this.cache.clear();
-    console.log(`🧹 Cache CLEAR: ${count} items removed`);
+    logger.debug(`Cache CLEAR: ${count} items removed`);
   }
 
   /**
@@ -159,7 +160,7 @@ export class InMemoryCache {
     }
 
     if (removedCount > 0) {
-      console.log(`🧼 Cache CLEANUP: ${removedCount} expired items removed`);
+      logger.debug(`Cache CLEANUP: ${removedCount} expired items removed`);
     }
 
     return removedCount;
@@ -231,8 +232,10 @@ export class InMemoryCache {
   }
 }
 
-// Global cache instance with 1-hour TTL
-export const scrapingCache = new InMemoryCache(3600); // 1 hour
+export const CACHE_TTL_SECONDS = parseInt(process.env.CACHE_TTL_SECONDS || '3600');
+
+// Global cache instance
+export const scrapingCache = new InMemoryCache(CACHE_TTL_SECONDS);
 
 // Export cache management functions
 export const cacheManager = {
@@ -262,7 +265,7 @@ export const cacheManager = {
   setDefaultTTL: (seconds: number) => {
     // For now, we'll need to create a new cache instance to change TTL
     // In production, you might want to make defaultTTL mutable
-    console.log(`ℹ️ Default TTL change requested: ${seconds}s (requires restart to take effect)`);
+    logger.info(`Default TTL change requested: ${seconds}s (requires restart to take effect)`);
   },
 
   /**

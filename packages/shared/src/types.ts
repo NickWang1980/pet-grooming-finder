@@ -110,22 +110,44 @@ export interface ApiError {
   details?: any;
 }
 
-// Scraping types
+// Enhanced error types for better scraper error handling
+export enum ScrapingErrorType {
+  NETWORK_ERROR = 'NETWORK_ERROR',
+  TIMEOUT = 'TIMEOUT',
+  CAPTCHA_DETECTED = 'CAPTCHA_DETECTED',
+  ACCESS_BLOCKED = 'ACCESS_BLOCKED',
+  LOGIN_REQUIRED = 'LOGIN_REQUIRED',
+  CONTENT_NOT_FOUND = 'CONTENT_NOT_FOUND',
+  PAGE_STRUCTURE_CHANGED = 'PAGE_STRUCTURE_CHANGED',
+  RATE_LIMITED = 'RATE_LIMITED',
+  INVALID_PARAMETERS = 'INVALID_PARAMETERS',
+  UNKNOWN_ERROR = 'UNKNOWN_ERROR'
+}
+
+export interface ScrapingError {
+  type: ScrapingErrorType;
+  message: string;
+  details?: {
+    url?: string;
+    statusCode?: number;
+    selector?: string;
+    retryAfter?: number;
+    suggestions?: string[];
+  };
+  recoverable: boolean; // Whether this error can be retried
+  timestamp: Date;
+}
+
+// Enhanced scraping result with better error reporting
 export interface ScrapeResult {
   success: boolean;
   data?: any;
-  error?: string;
+  error?: ScrapingError;
   source: string;
   timestamp: Date;
   duration?: number;
-}
-
-export interface ScrapingProgress {
-  stage: string;
-  progress: number; // 0-100
-  message: string;
-  completed: string[];
-  failed: string[];
+  partialResults?: boolean; // Indicates if some data was scraped despite errors
+  warnings?: string[]; // Non-fatal issues encountered during scraping
 }
 
 // Cache types
@@ -144,22 +166,11 @@ export interface ScraperConfig {
   headless: boolean;
 }
 
-// UI state types
-export interface SearchState {
-  isLoading: boolean;
-  results: SearchResult | null;
-  error: string | null;
-  progress: ScrapingProgress | null;
-}
-
-export interface ViewState {
-  viewMode: 'list' | 'map';
-  selectedBusiness: BusinessDetail | null;
-  showDetails: boolean;
-}
-
-// Map types
-export interface MapMarker {
-  business: Business;
-  position: [number, number];
+// Utility type for partial scraping results
+export interface PartialScrapeResult<T> {
+  data: T[];
+  errors: ScrapingError[];
+  warnings: string[];
+  totalAttempted: number;
+  successfullyScraped: number;
 }

@@ -3,7 +3,22 @@
     "allow": [
       "Bash(grep -r \"api_key\\\\|API_KEY\\\\|secret\\\\|SECRET\\\\|token.*=.*['''']\" /d/workspace/__LRA_projects/pet-grooming-finder/packages --include=*.ts --include=*.tsx --include=*.js)",
       "Bash(git log:*)",
-      "Bash(npm run:*)"
+      "Bash(npm run:*)",
+      "Bash(grep -r \"process.env\\\\|API_KEY\\\\|SECRET\\\\|hardcoded\\\\|TODO\\\\|FIXME\" d:workspace__LRA_projectspet-grooming-finderpackages --include=*.ts --include=*.tsx --include=*.js)",
+      "Bash(grep -E '\\\\.\\(json|env\\)$')",
+      "Bash(grep -r \"TODO\\\\|FIXME\\\\|XXX\\\\|HACK\\\\|not.implemented\\\\|unimplemented\\\\|WIP\\\\|disabled\" /d/workspace/__LRA_projects/pet-grooming-finder/packages --include=*.ts --include=*.tsx --include=*.js)",
+      "Bash(find /d/workspace/__LRA_projects/pet-grooming-finder -type f -name *.env* -not -path */node_modules/* -not -path */.git/*)",
+      "Bash(find /d/workspace/__LRA_projects/pet-grooming-finder -type f \\\\\\(-name *.test.ts -o -name *.test.tsx -o -name test-*.ts -o -name *-test.ts \\\\\\) -not -path */node_modules/* -not -path */.git/*)",
+      "Bash(grep -E \"\\\\.\\(json|js|ts\\)$\")",
+      "Bash(find /d/workspace/__LRA_projects/pet-grooming-finder/packages/api -name .env* -o -name *.env)",
+      "Bash(find . -name .env* -o -name example*)",
+      "Bash(xargs -r grep -l .)",
+      "Bash(find . -name .env* -exec echo '=== {} ===')",
+      "Bash(-exec cat:*)",
+      "Bash(2)",
+      "Bash(grep -r \"⏰\\\\|🔍\\\\|📊\\\\|✅\\\\|❌\\\\|📍\\\\|🔄\\\\|🚀\\\\|💾\\\\|⚡\\\\|🎯\" /d/workspace/__LRA_projects/pet-grooming-finder/packages/api/src --include=*.ts)",
+      "Bash(grep -rn \"⚠️\\\\|❌\" /d/workspace/__LRA_projects/pet-grooming-finder/packages/api/src --include=*.ts)",
+      "Bash(grep -n \"PartialScrapeResult\" /d/workspace/__LRA_projects/pet-grooming-finder/packages/api/src/scraper/*.ts)"
     ]
   }
 }

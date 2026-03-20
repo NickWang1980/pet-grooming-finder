@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { googlePlacesService } from '../services/google-places.js';
 import { scrapingCache } from '../services/cache.js';
 import { SearchResult, ApiResponse } from '@pet-grooming-finder/shared';
+import { logger } from '../utils/logger.js';
 
 const router = express.Router();
 
@@ -35,7 +36,7 @@ router.post('/', async (req, res) => {
 
     const { query, postcode, radius, bypassCache } = validationResult.data;
 
-    console.log(`🔍 Searching for pet groomers near ${postcode}`, { query, radius, bypassCache });
+    logger.debug(`Searching for pet groomers near ${postcode}`, { query, radius, bypassCache });
 
     // Generate cache key for the search
     const searchCacheKey = scrapingCache.generateKey(
@@ -48,7 +49,7 @@ router.post('/', async (req, res) => {
       const cachedSearch = scrapingCache.get<SearchResult>(`search_${searchCacheKey}`);
       
       if (cachedSearch) {
-        console.log(`🎯 Serving cached search results for ${postcode}`);
+        logger.debug(`Serving cached search results for ${postcode}`);
         
         const response: ApiResponse<SearchResult> = {
           success: true,
@@ -62,7 +63,7 @@ router.post('/', async (req, res) => {
       }
     }
 
-    console.log(`⚡ No cache hit, performing fresh search for ${postcode}`);
+    logger.debug(`No cache hit, performing fresh search for ${postcode}`);
 
     // Search for businesses using Google Places API
     const businesses = await googlePlacesService.searchPetGroomers({
@@ -89,9 +90,9 @@ router.post('/', async (req, res) => {
     // This prevents repeated identical searches while keeping data relatively fresh
     try {
       scrapingCache.set(`search_${searchCacheKey}`, searchResult, 900); // 15 minutes
-      console.log(`💾 Cached search results for ${postcode}`);
+      logger.debug(`Cached search results for ${postcode}`);
     } catch (error) {
-      console.warn('⚠️ Failed to cache search result:', error);
+      logger.warn('Failed to cache search result:', error);
     }
 
     const response: ApiResponse<SearchResult> = {
@@ -101,7 +102,7 @@ router.post('/', async (req, res) => {
     };
 
     res.set('X-Cache-Status', 'MISS');
-    console.log(`✅ Found ${businesses.length} businesses near ${postcode}`);
+    logger.info(`Found ${businesses.length} businesses near ${postcode}`);
     res.json(response);
 
   } catch (error) {
